@@ -31,7 +31,11 @@ import {
 import { PdfViewer } from "./components/pdf_viewer";
 import { RichViewer } from "./components/rich_viewer";
 import { resetRulesModalDraft, renderRulesModal } from "./components/rules_modal";
-import { ScrollController } from "./components/scroll_controller";
+import {
+  attachModifierWheelZoom,
+  attachTwoFingerPinchZoom,
+  ScrollController,
+} from "./components/scroll_controller";
 import { renderSearchBar } from "./components/search_bar";
 import {
   renderSettingsModal,
@@ -250,7 +254,16 @@ function showToast(msg: string): void {
   }, 3200);
 }
 
-const scrollCtrl = new ScrollController(viewportEl, backBtnEl);
+const scrollCtrl = new ScrollController(viewportEl, backBtnEl, {
+  getActiveElement: () =>
+    state.activeBook?.format === "pdf"
+      ? pdfViewer.getActiveElement()
+      : richViewer.getActiveElement(),
+  getSearchFocusElement: () =>
+    state.activeBook?.format === "pdf"
+      ? pdfViewer.getSearchFocusElement()
+      : richViewer.getSearchFocusElement(),
+});
 
 const richViewer = new RichViewer(viewerHostEl, (sid) => {
   void jumpAndPlay(sid);
@@ -321,6 +334,7 @@ let seekRequestSeq = 0;
 let pendingSeekTarget: number | null = null;
 let openBookSeq = 0;
 let previewHandlersInstalled = false;
+let androidPinchInstalled = false;
 let fileDropHandle: FileDropOverlayHandle | null = null;
 
 async function runTtsAction<T>(
@@ -1150,6 +1164,14 @@ async function initApp(): Promise<void> {
   });
 
   mountToolbarOnce();
+  if (isAndroidPlatform() && !androidPinchInstalled) {
+    androidPinchInstalled = true;
+    attachTwoFingerPinchZoom(
+      viewportEl,
+      () => Boolean(state.activeBook && state.activeModal === null),
+      stepPageZoom,
+    );
+  }
   if (!isAndroidPlatform() && !fileDropHandle) {
     fileDropHandle = await initFileDropOverlay(fileDropHostEl, {
       isEnabled: () =>
@@ -1294,21 +1316,10 @@ subscribe(() => {
   pdfViewer.syncDarkInvert();
 });
 
-let wheelZoomAccum = 0;
-viewportEl.addEventListener(
-  "wheel",
-  (e) => {
-    if (!(e.ctrlKey || e.metaKey)) return;
-    if (!state.activeBook || state.activeModal !== null) return;
-    e.preventDefault();
-    wheelZoomAccum += -e.deltaY;
-    if (Math.abs(wheelZoomAccum) >= 50) {
-      const dir = wheelZoomAccum > 0 ? 1 : -1;
-      wheelZoomAccum = 0;
-      stepPageZoom(dir * 0.1);
-    }
-  },
-  { passive: false },
+attachModifierWheelZoom(
+  viewportEl,
+  () => Boolean(state.activeBook && state.activeModal === null),
+  stepPageZoom,
 );
 
 window.addEventListener("keydown", (e) => {
@@ -1424,47 +1435,6 @@ window.addEventListener("keydown", (e) => {
     void stepSentence(1);
   }
 });
-
-let pinchStartDist: number | null = null;
-let pinchLastAppliedDist = 0;
-
-viewportEl.addEventListener(
-  "touchstart",
-  (e) => {
-    if (!isAndroidPlatform() || e.touches.length !== 2) return;
-    const dx = e.touches[0].clientX - e.touches[1].clientX;
-    const dy = e.touches[0].clientY - e.touches[1].clientY;
-    pinchStartDist = Math.hypot(dx, dy);
-    pinchLastAppliedDist = pinchStartDist;
-  },
-  { passive: true },
-);
-
-viewportEl.addEventListener(
-  "touchmove",
-  (e) => {
-    if (!isAndroidPlatform() || pinchStartDist === null || e.touches.length !== 2) return;
-    if (!state.activeBook || state.activeModal !== null) return;
-    if (e.cancelable) e.preventDefault();
-    const dx = e.touches[0].clientX - e.touches[1].clientX;
-    const dy = e.touches[0].clientY - e.touches[1].clientY;
-    const dist = Math.hypot(dx, dy);
-    const delta = dist - pinchLastAppliedDist;
-    if (Math.abs(delta) >= 34) {
-      pinchLastAppliedDist = dist;
-      stepPageZoom(delta > 0 ? 0.1 : -0.1);
-    }
-  },
-  { passive: false },
-);
-
-const clearPinch = (e: TouchEvent) => {
-  if (e.touches.length < 2) {
-    pinchStartDist = null;
-  }
-};
-viewportEl.addEventListener("touchend", clearPinch, { passive: true });
-viewportEl.addEventListener("touchcancel", clearPinch, { passive: true });
 
 function installPreviewTouchScroll(): void {
   let activeEl: HTMLElement | null = null;

@@ -700,6 +700,7 @@ mod tests {
         assert_eq!(docx_doc.toc.len(), 1);
         assert_eq!(docx_doc.sentences.len(), 2);
         assert!(docx_doc.html_chapters[0].html.contains("word/media/pic.png"));
+        assert!(docx_doc.html_chapters[0].html.contains(r#"loading="lazy" decoding="async""#));
 
         // 3. Synthetic EPUB with spine + image
         let epub_path = root.join("sample.epub");
@@ -728,6 +729,7 @@ mod tests {
         assert_eq!(epub_doc.book.title, "EPUB Book");
         assert_eq!(epub_doc.sentences.len(), 3);
         assert!(epub_doc.html_chapters[0].html.contains("OEBPS/Images/hero.png"));
+        assert!(epub_doc.html_chapters[0].html.contains(r#"loading="lazy" decoding="async""#));
 
         // 4. EPUB chapter with DOCTYPE, HTML named entities (&nbsp;, &mdash;, &ldquo;, &rdquo;), and unknown &custom; entity
         let epub_entities_path = root.join("entities.epub");

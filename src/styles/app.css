@@ -92,6 +92,7 @@ textarea:focus-visible {
   border-right: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
+  contain: layout style;
   transition: width 0.18s ease, min-width 0.18s ease, opacity 0.15s ease;
   user-select: none;
 }
@@ -170,9 +171,11 @@ textarea:focus-visible {
 
 .eq-bars span {
   width: 2px;
-  height: 4px;
+  height: 12px;
   background: var(--accent-muted);
   border-radius: 1px;
+  transform: scaleY(0.33);
+  transform-origin: bottom;
 }
 
 .eq-bars.active span {
@@ -186,8 +189,8 @@ textarea:focus-visible {
 }
 
 @keyframes eqPulse {
-  0%, 100% { height: 4px; }
-  50% { height: 12px; }
+  0%, 100% { transform: scaleY(0.33); }
+  50% { transform: scaleY(1); }
 }
 
 .sidebar-nav {
@@ -647,7 +650,7 @@ textarea:focus-visible {
   width: 100%;
   max-width: min(var(--reader-max-width, 780px), 100%);
   margin: 0 auto;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-size: var(--reader-font-size, 18px);
   line-height: var(--reader-line-height, 1.75);
   background: var(--bg-page-card);
@@ -655,6 +658,21 @@ textarea:focus-visible {
   border-radius: 10px;
   padding: 40px 48px;
   box-shadow: var(--shadow-card);
+}
+
+.br-chapter {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 1200px;
+}
+
+.br-chapter.br-chapter-chunked {
+  content-visibility: visible;
+  contain-intrinsic-size: auto;
+}
+
+.br-chunk {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 900px;
 }
 
 .pdf-reflow-page-block {
@@ -726,7 +744,6 @@ textarea:focus-visible {
 .br-sent {
   cursor: pointer;
   border-radius: 3px;
-  transition: background 0.12s;
   padding: 1px 0;
 }
 

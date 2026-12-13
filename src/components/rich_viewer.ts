@@ -34,10 +34,45 @@ export class RichViewer {
     prose.className = "br-prose";
     this.applyTypographyVars(prose);
 
-    const chaptersHtml = payload.html_chapters
-      .map((ch) => `<section class="br-chapter">${ch.html}</section>`)
-      .join("\n<hr/>\n");
-    prose.innerHTML = chaptersHtml || `<p>${escapeHtml(tr("rich_no_text"))}</p>`;
+    if (payload.html_chapters.length === 0) {
+      prose.innerHTML = `<p>${escapeHtml(tr("rich_no_text"))}</p>`;
+    } else {
+      for (let i = 0; i < payload.html_chapters.length; i++) {
+        if (i > 0) {
+          prose.appendChild(document.createElement("hr"));
+        }
+        const sec = document.createElement("section");
+        sec.className = "br-chapter";
+        sec.innerHTML = payload.html_chapters[i].html;
+
+        if (sec.children.length > 60) {
+          sec.classList.add("br-chapter-chunked");
+          const frag = document.createDocumentFragment();
+          let chunk = document.createElement("div");
+          chunk.className = "br-chunk";
+          let elemsInChunk = 0;
+          while (sec.firstChild) {
+            const node = sec.firstChild;
+            if (node.nodeType === 1 && elemsInChunk >= 50) {
+              frag.appendChild(chunk);
+              chunk = document.createElement("div");
+              chunk.className = "br-chunk";
+              elemsInChunk = 0;
+            }
+            if (node.nodeType === 1) {
+              elemsInChunk++;
+            }
+            chunk.appendChild(node);
+          }
+          if (chunk.childNodes.length > 0) {
+            frag.appendChild(chunk);
+          }
+          sec.appendChild(frag);
+        }
+
+        prose.appendChild(sec);
+      }
+    }
 
     prose.querySelectorAll<HTMLElement>(".br-sent").forEach((el) => {
       const sid = Number(el.dataset.sid);
@@ -65,6 +100,18 @@ export class RichViewer {
     if (prose) {
       this.applyTypographyVars(prose);
     }
+  }
+
+  public getActiveElement(): HTMLElement | null {
+    if (this.activeSid === null) return null;
+    const el = this.sentElements.get(this.activeSid);
+    return el && el.isConnected ? el : null;
+  }
+
+  public getSearchFocusElement(): HTMLElement | null {
+    if (state.searchFocusedSid === null) return null;
+    const el = this.sentElements.get(state.searchFocusedSid);
+    return el && el.isConnected ? el : null;
   }
 
   private applyTypographyVars(el: HTMLElement): void {

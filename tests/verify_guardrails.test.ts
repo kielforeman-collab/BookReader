@@ -3,6 +3,7 @@ import androidWorkflowRaw from "../.github/workflows/android-build-and-release.y
 import mainActivityKtRaw from "../android/kotlin/MainActivity.kt?raw";
 import playbackServiceKtRaw from "../android/kotlin/BookReaderPlaybackService.kt?raw";
 import mediaKeysRsRaw from "../src-tauri/src/media_keys.rs?raw";
+import libRsRaw from "../src-tauri/src/lib.rs?raw";
 import verifyScriptRaw from "../scripts/verify.ps1?raw";
 
 interface SpawnSyncResult {
@@ -166,5 +167,10 @@ describe("verification and CI workflow guardrails", () => {
     expect(playbackServiceKtRaw).toContain("focusSuppressedByKeepPlaying");
     expect(playbackServiceKtRaw).toContain("AudioAttributes.CONTENT_TYPE_MUSIC");
     expect(playbackServiceKtRaw).toContain("AudioAttributes.CONTENT_TYPE_SPEECH");
+  });
+
+  it("registers bookmedia custom protocol asynchronously so ZIP/cover I/O never blocks the UI thread", () => {
+    expect(libRsRaw).toContain('.register_asynchronous_uri_scheme_protocol("bookmedia"');
+    expect(libRsRaw).not.toContain('.register_uri_scheme_protocol("bookmedia"');
   });
 });

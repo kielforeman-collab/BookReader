@@ -197,7 +197,7 @@ fn render_paragraph(
 
     for img_url in &image_urls {
         html.push_str(&format!(
-            "<figure class=\"br-figure\"><img src=\"{}\" alt=\"Document image\" loading=\"lazy\"/></figure>\n",
+            "<figure class=\"br-figure\"><img src=\"{}\" alt=\"Document image\" loading=\"lazy\" decoding=\"async\"/></figure>\n",
             escape_html(img_url)
         ));
     }

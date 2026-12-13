@@ -3,6 +3,11 @@ import { Icons } from "../icons";
 import { notify, state } from "../state";
 import { escapeHtml } from "./sidebar";
 
+export interface ScrollTargetResolvers {
+  getActiveElement?: () => HTMLElement | null;
+  getSearchFocusElement?: () => HTMLElement | null;
+}
+
 /**
  * Coordinates smooth auto-scroll keeping the active sentence near the top
  * of the reading viewport, detects intentional user scroll input, and displays
@@ -11,13 +16,19 @@ import { escapeHtml } from "./sidebar";
 export class ScrollController {
   private viewport: HTMLElement;
   private backBtn: HTMLButtonElement;
+  private resolvers?: ScrollTargetResolvers;
   private programmaticUntil = 0;
   private lastScrolledSid: number | null = null;
   private userScrollingFlag = false;
 
-  constructor(viewport: HTMLElement, backBtn: HTMLButtonElement) {
+  constructor(
+    viewport: HTMLElement,
+    backBtn: HTMLButtonElement,
+    resolvers?: ScrollTargetResolvers,
+  ) {
     this.viewport = viewport;
     this.backBtn = backBtn;
+    this.resolvers = resolvers;
     this.bindEvents();
   }
 
@@ -146,9 +157,9 @@ export class ScrollController {
   }
 
   public scrollToActiveElement(force = false, instant = false): void {
-    const target = this.viewport.querySelector<HTMLElement>(
-      `[data-active-sid="true"]`,
-    );
+    const target =
+      this.resolvers?.getActiveElement?.() ??
+      this.viewport.querySelector<HTMLElement>(`[data-active-sid="true"]`);
     if (!target) return;
 
     const vpRect = this.viewport.getBoundingClientRect();
@@ -170,9 +181,9 @@ export class ScrollController {
   }
 
   public scrollToSearchFocus(): void {
-    const target = this.viewport.querySelector<HTMLElement>(
-      `[data-search-focus="true"]`,
-    );
+    const target =
+      this.resolvers?.getSearchFocusElement?.() ??
+      this.viewport.querySelector<HTMLElement>(`[data-search-focus="true"]`);
     if (!target) return;
 
     const vpRect = this.viewport.getBoundingClientRect();
@@ -186,4 +197,136 @@ export class ScrollController {
       behavior: "smooth",
     });
   }
+}
+
+/**
+ * Attaches Ctrl/Meta+wheel zoom without keeping a permanent `{ passive: false }` wheel
+ * listener on the viewport during normal scrolling.
+ */
+export function attachModifierWheelZoom(
+  viewport: HTMLElement,
+  canZoom: () => boolean,
+  onZoomStep: (delta: number) => void,
+): () => void {
+  let wheelZoomAccum = 0;
+  let wheelActive = false;
+
+  const onWheel = (e: WheelEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || !canZoom()) return;
+    e.preventDefault();
+    wheelZoomAccum += -e.deltaY;
+    if (Math.abs(wheelZoomAccum) >= 50) {
+      const dir = wheelZoomAccum > 0 ? 1 : -1;
+      wheelZoomAccum = 0;
+      onZoomStep(dir * 0.1);
+    }
+  };
+
+  const attachWheel = () => {
+    if (wheelActive) return;
+    wheelActive = true;
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+  };
+
+  const detachWheel = () => {
+    wheelZoomAccum = 0;
+    if (!wheelActive) return;
+    wheelActive = false;
+    viewport.removeEventListener("wheel", onWheel);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Control" || e.key === "Meta" || e.ctrlKey || e.metaKey) {
+      attachWheel();
+    }
+  };
+
+  const onKeyUp = (e: KeyboardEvent) => {
+    if (!e.ctrlKey && !e.metaKey) {
+      detachWheel();
+    }
+  };
+
+  const onVisibilityChange = () => {
+    if (document.visibilityState === "hidden") {
+      detachWheel();
+    }
+  };
+
+  window.addEventListener("keydown", onKeyDown);
+  window.addEventListener("keyup", onKeyUp);
+  window.addEventListener("blur", detachWheel);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+
+  return () => {
+    detachWheel();
+    window.removeEventListener("keydown", onKeyDown);
+    window.removeEventListener("keyup", onKeyUp);
+    window.removeEventListener("blur", detachWheel);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+  };
+}
+
+/**
+ * Attaches two-finger pinch zoom (`{ passive: false }` `touchmove`) only while two
+ * touches are active, leaving single-finger scrolling completely unblocked.
+ */
+export function attachTwoFingerPinchZoom(
+  viewport: HTMLElement,
+  canZoom: () => boolean,
+  onZoomStep: (delta: number) => void,
+): () => void {
+  let pinchStartDist: number | null = null;
+  let pinchLastAppliedDist = 0;
+  let touchMoveAttached = false;
+
+  const onTouchMove = (e: TouchEvent) => {
+    if (pinchStartDist === null || e.touches.length !== 2) return;
+    if (!canZoom()) return;
+    if (e.cancelable) e.preventDefault();
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    const dist = Math.hypot(dx, dy);
+    const delta = dist - pinchLastAppliedDist;
+    if (Math.abs(delta) >= 34) {
+      pinchLastAppliedDist = dist;
+      onZoomStep(delta > 0 ? 0.1 : -0.1);
+    }
+  };
+
+  const detachTouchMove = () => {
+    pinchStartDist = null;
+    if (!touchMoveAttached) return;
+    touchMoveAttached = false;
+    viewport.removeEventListener("touchmove", onTouchMove);
+  };
+
+  const onTouchStart = (e: TouchEvent) => {
+    if (e.touches.length !== 2) return;
+    const dx = e.touches[0].clientX - e.touches[1].clientX;
+    const dy = e.touches[0].clientY - e.touches[1].clientY;
+    pinchStartDist = Math.hypot(dx, dy);
+    pinchLastAppliedDist = pinchStartDist;
+    if (!touchMoveAttached) {
+      touchMoveAttached = true;
+      viewport.addEventListener("touchmove", onTouchMove, { passive: false });
+    }
+  };
+
+  const onTouchEndOrCancel = (e: TouchEvent) => {
+    if (e.touches.length < 2) {
+      detachTouchMove();
+    }
+  };
+
+  viewport.addEventListener("touchstart", onTouchStart, { passive: true });
+  viewport.addEventListener("touchend", onTouchEndOrCancel, { passive: true });
+  viewport.addEventListener("touchcancel", onTouchEndOrCancel, { passive: true });
+
+  return () => {
+    detachTouchMove();
+    viewport.removeEventListener("touchstart", onTouchStart);
+    viewport.removeEventListener("touchend", onTouchEndOrCancel);
+    viewport.removeEventListener("touchcancel", onTouchEndOrCancel);
+  };
 }

@@ -486,6 +486,43 @@ export class PdfViewer {
     return this.reflowActive;
   }
 
+  public getActiveElement(): HTMLElement | null {
+    if (this.activeSid < 0) return null;
+    if (this.reflowActive) {
+      const el = this.reflowSentElements.get(this.activeSid);
+      return el && el.isConnected ? el : null;
+    }
+    const rects = this.sentenceRects[this.activeSid];
+    if (!rects || rects.length === 0) return null;
+    const entries = this.pageRectEls.get(rects[0].page);
+    if (!entries) return null;
+    for (const entry of entries) {
+      if (entry.sid === this.activeSid && entry.isFirst && entry.el.isConnected) {
+        return entry.el;
+      }
+    }
+    return null;
+  }
+
+  public getSearchFocusElement(): HTMLElement | null {
+    const targetSid = state.searchFocusedSid;
+    if (targetSid === null) return null;
+    if (this.reflowActive) {
+      const el = this.reflowSentElements.get(targetSid);
+      return el && el.isConnected ? el : null;
+    }
+    const rects = this.sentenceRects[targetSid];
+    if (!rects || rects.length === 0) return null;
+    const entries = this.pageRectEls.get(rects[0].page);
+    if (!entries) return null;
+    for (const entry of entries) {
+      if (entry.sid === targetSid && entry.isFirst && entry.el.isConnected) {
+        return entry.el;
+      }
+    }
+    return null;
+  }
+
   public applyReflowTypography(): void {
     const prose = this.container.querySelector<HTMLElement>(".pdf-reflow-prose");
     if (!prose) return;
@@ -1028,9 +1065,7 @@ export class PdfViewer {
     await work;
   }
 
-  private evictFarRenderedPages(anchorPage: number): void {
-    const MAX_RENDERED_CANVASES = 14;
-    if (this.renderedPages.size <= MAX_RENDERED_CANVASES) return;
+  private pruneOffscreenHighlightLayers(): void {
     const protectedPages = new Set<number>();
     if (this.activeSid >= 0 && this.sentenceRects[this.activeSid]) {
       for (const r of this.sentenceRects[this.activeSid]) {
@@ -1042,33 +1077,43 @@ export class PdfViewer {
         protectedPages.add(r.page);
       }
     }
-    const sorted = Array.from(this.renderedPages)
-      .filter((p) => !this.renderingPages.has(p) && Math.abs(p - anchorPage) > 4)
-      .sort((a, b) => Math.abs(b - anchorPage) - Math.abs(a - anchorPage));
-    for (const p of sorted) {
-      if (this.renderedPages.size <= MAX_RENDERED_CANVASES) break;
-      const card = this.pageWraps.get(p);
-      const canvas = card?.querySelector<HTMLCanvasElement>(".pdf-canvas");
-      if (canvas) {
-        canvas.width = 0;
-        canvas.height = 0;
-      }
-      this.renderedPages.delete(p);
-      const proxy = this.renderedPageProxies.get(p);
-      if (proxy) {
-        try {
-          proxy.cleanup();
-        } catch {
-          // Ignore cleanup errors on already-destroyed pages
-        }
-        this.renderedPageProxies.delete(p);
-      }
-      if (!protectedPages.has(p)) {
+    for (const p of Array.from(this.pageRectEls.keys())) {
+      if (!this.renderedPages.has(p) && !this.renderingPages.has(p) && !protectedPages.has(p)) {
+        const card = this.pageWraps.get(p);
         const layer = card?.querySelector<HTMLElement>(".pdf-highlight-layer");
         if (layer) layer.innerHTML = "";
         this.pageRectEls.delete(p);
       }
     }
+  }
+
+  private evictFarRenderedPages(anchorPage: number): void {
+    const MAX_RENDERED_CANVASES = 14;
+    if (this.renderedPages.size > MAX_RENDERED_CANVASES) {
+      const sorted = Array.from(this.renderedPages)
+        .filter((p) => !this.renderingPages.has(p) && Math.abs(p - anchorPage) > 4)
+        .sort((a, b) => Math.abs(b - anchorPage) - Math.abs(a - anchorPage));
+      for (const p of sorted) {
+        if (this.renderedPages.size <= MAX_RENDERED_CANVASES) break;
+        const card = this.pageWraps.get(p);
+        const canvas = card?.querySelector<HTMLCanvasElement>(".pdf-canvas");
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        this.renderedPages.delete(p);
+        const proxy = this.renderedPageProxies.get(p);
+        if (proxy) {
+          try {
+            proxy.cleanup();
+          } catch {
+            // Ignore cleanup errors on already-destroyed pages
+          }
+          this.renderedPageProxies.delete(p);
+        }
+      }
+    }
+    this.pruneOffscreenHighlightLayers();
   }
 
   private async extractAllSentences(
@@ -1312,6 +1357,7 @@ export class PdfViewer {
     }
 
     const entries: Array<{ sid: number; el: HTMLElement; isFirst: boolean }> = [];
+    const frag = document.createDocumentFragment();
     for (const sid of pageSids) {
       const rects = this.sentenceRects[sid];
       const pageRects = rects.filter((r) => r.page === pageNum);
@@ -1325,10 +1371,11 @@ export class PdfViewer {
         div.style.top = `${(r.y * 100).toFixed(3)}%`;
         div.style.width = `${(r.w * 100).toFixed(3)}%`;
         div.style.height = `${(r.h * 100).toFixed(3)}%`;
-        layer.appendChild(div);
+        frag.appendChild(div);
         entries.push({ sid, el: div, isFirst: i === 0 });
       }
     }
+    layer.appendChild(frag);
     this.pageRectEls.set(pageNum, entries);
     this.updatePageHighlightClasses(pageNum, new Set(state.searchHits));
   }
@@ -1440,6 +1487,7 @@ export class PdfViewer {
     for (const p of pagesToRefresh) {
       this.updatePageHighlightClasses(p, hitSet);
     }
+    this.pruneOffscreenHighlightLayers();
   }
 
   public scrollToPage(pageNum: number): void {

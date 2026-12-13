@@ -48,15 +48,19 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .register_uri_scheme_protocol("bookmedia", move |_ctx, request| {
-            if let Some((paths, storage)) = media_ctx_for_protocol.get() {
-                documents::handle_media_request(paths, storage, &request)
-            } else {
-                tauri::http::Response::builder()
-                    .status(tauri::http::StatusCode::SERVICE_UNAVAILABLE)
-                    .body(b"Storage initializing".to_vec())
-                    .unwrap()
-            }
+        .register_asynchronous_uri_scheme_protocol("bookmedia", move |_ctx, request, responder| {
+            let media_ctx = Arc::clone(&media_ctx_for_protocol);
+            tauri::async_runtime::spawn_blocking(move || {
+                let response = if let Some((paths, storage)) = media_ctx.get() {
+                    documents::handle_media_request(paths, storage, &request)
+                } else {
+                    tauri::http::Response::builder()
+                        .status(tauri::http::StatusCode::SERVICE_UNAVAILABLE)
+                        .body(b"Storage initializing".to_vec())
+                        .unwrap()
+                };
+                responder.respond(response);
+            });
         })
         .setup(move |app| {
             let handle = app.handle().clone();

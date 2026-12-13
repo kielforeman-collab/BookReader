@@ -596,7 +596,7 @@ fn walk_epub_node(
                 let url = media_url("epub", book_id, &resolved);
                 let alt = node.attribute("alt").unwrap_or("Book image");
                 out_html.push_str(&format!(
-                    r#"<figure class="br-figure"><img src="{}" alt="{}" loading="lazy"/></figure>"#,
+                    r#"<figure class="br-figure"><img src="{}" alt="{}" loading="lazy" decoding="async"/></figure>"#,
                     escape_html(&url),
                     escape_html(alt)
                 ));
@@ -615,7 +615,7 @@ fn walk_epub_node(
                     let resolved = resolve_zip_path(chapter_dir, href);
                     let url = media_url("epub", book_id, &resolved);
                     out_html.push_str(&format!(
-                        r#"<figure class="br-figure"><img src="{}" alt="Illustration" loading="lazy"/></figure>"#,
+                        r#"<figure class="br-figure"><img src="{}" alt="Illustration" loading="lazy" decoding="async"/></figure>"#,
                         escape_html(&url)
                     ));
                 }
@@ -720,7 +720,7 @@ fn walk_epub_node(
                     let resolved = resolve_zip_path(chapter_dir, src);
                     let url = media_url("epub", book_id, &resolved);
                     out_html.push_str(&format!(
-                        r#"<figure class="br-figure"><img src="{}" alt="Book image" loading="lazy"/></figure>"#,
+                        r#"<figure class="br-figure"><img src="{}" alt="Book image" loading="lazy" decoding="async"/></figure>"#,
                         escape_html(&url)
                     ));
                 }
@@ -770,7 +770,7 @@ fn walk_epub_node(
                 let resolved = resolve_zip_path(chapter_dir, src);
                 let url = media_url("epub", book_id, &resolved);
                 out_html.push_str(&format!(
-                    r#"<figure class="br-figure"><img src="{}" alt="Book image" loading="lazy"/></figure>"#,
+                    r#"<figure class="br-figure"><img src="{}" alt="Book image" loading="lazy" decoding="async"/></figure>"#,
                     escape_html(&url)
                 ));
             }

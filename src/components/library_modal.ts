@@ -627,6 +627,7 @@ function applyBookCoverToDom(container: HTMLElement, book: BookMeta): void {
       if (visual.querySelector("img.book-cover-img")) return;
       const img = document.createElement("img");
       img.className = "book-cover-img";
+      img.loading = "lazy";
       img.decoding = "async";
       img.alt = "";
       img.draggable = false;
@@ -749,7 +750,7 @@ function renderBookCoverVisual(
   const coverUrl = getBookCoverUrl(book);
   const showTitleInFallback = variant !== "stack";
   const imgHtml = coverUrl
-    ? `<img class="book-cover-img" src="${escapeAttr(coverUrl)}" alt="" decoding="async" draggable="false" />`
+    ? `<img class="book-cover-img" src="${escapeAttr(coverUrl)}" alt="" loading="lazy" decoding="async" draggable="false" />`
     : "";
 
   return `

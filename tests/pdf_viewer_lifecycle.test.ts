@@ -301,4 +301,39 @@ describe("PdfViewer lifecycle, cleanup, and DOM delegation", () => {
     expect(endDestroyIdx).toBeGreaterThan(-1);
     expect(secondGetDocIdx).toBeGreaterThan(endDestroyIdx);
   });
+
+  it("prunes previously protected off-screen highlight DOM once playback moves to a distant page", async () => {
+    const vp = document.getElementById("vp")!;
+    const host = document.getElementById("host")!;
+    const viewer = new PdfViewer(host, vp, vi.fn(), vi.fn());
+
+    nextDocPages = 24;
+    await viewer.mountPdf(makePdfBook("pdf-prune-highlights"));
+
+    // Scroll sequentially through pages 1..20 while active sentence is on page 1:
+    // Page 1 gets evicted from renderedPages, yet its highlight layer stays protected while active.
+    // Pages 22..24 remain unrendered (loop only goes to 20, which pre-renders 21).
+    for (let p = 1; p <= 20; p++) {
+      const card = host.querySelector<HTMLElement>(`.pdf-page-card[data-page="${p}"]`)!;
+      intersectionCb!([{ target: card, isIntersecting: true } as unknown as IntersectionObserverEntry]);
+      await Promise.resolve();
+      await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    const page1Layer = host.querySelector<HTMLElement>(`.pdf-page-card[data-page="1"] .pdf-highlight-layer`)!;
+    expect(page1Layer.children.length).toBeGreaterThan(0);
+
+    // Also simulate playback moving through unrendered page 23 (sid 22) then settling on page 19 (sid 18):
+    // page 1 (evicted, no longer active) and page 23 (unrendered, no longer active) must both be pruned.
+    viewer.syncHighlight(22);
+    const page23Layer = host.querySelector<HTMLElement>(`.pdf-page-card[data-page="23"] .pdf-highlight-layer`)!;
+    expect(page23Layer.children.length).toBeGreaterThan(0);
+
+    viewer.syncHighlight(18);
+    expect(page1Layer.children.length).toBe(0);
+    expect(page23Layer.children.length).toBe(0);
+    expect(viewer.getActiveElement()).not.toBeNull();
+    expect(viewer.getActiveElement()?.dataset.sid).toBe("18");
+  });
 });
