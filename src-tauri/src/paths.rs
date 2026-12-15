@@ -1,13 +1,16 @@
 //! Filesystem path resolution for BookReader.
 //!
 //! - Portable data (`BookReader_Data/{models,voices,books}`) sits next to the
-//!   executable (Windows) or next to `BookReader.app` (macOS) in release builds,
-//!   or at the workspace root during `cargo test`/`dev`.
+//!   executable (Windows, portable Linux) or next to `BookReader.app` (macOS)
+//!   in release builds, or at the workspace root during `cargo test`/`dev`.
 //! - If the macOS `.app` sits in a read-only location (e.g., mounted `.dmg`,
-//!   `/Applications`, or App Translocation), portable data falls back cleanly to
+//!   `/Applications`, or App Translocation), or a Linux install lives in a
+//!   system prefix (`/usr/bin` from a `.deb`/`.rpm`) or a read-only AppImage
+//!   mount, portable data falls back cleanly to
 //!   `<system config dir>/Bookreader/BookReader_Data/`.
-//! - User settings and rule databases live in `%APPDATA%\Bookreader\` (Windows)
-//!   or `~/Library/Application Support/Bookreader/` (macOS).
+//! - User settings and rule databases live in `%APPDATA%\Bookreader\` (Windows),
+//!   `~/Library/Application Support/Bookreader/` (macOS), or
+//!   `~/.config/Bookreader/` (Linux).
 
 use crate::models::{AppLanguage, QwenModelVariant};
 use std::fs;
@@ -43,6 +46,13 @@ impl AppPaths {
             std::env::var_os("BOOKREADER_DATA_DIR").filter(|v| !v.is_empty())
         {
             PathBuf::from(override_data)
+        } else if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
+            // Linux AppImage: the executable lives in a read-only FUSE mount,
+            // or in a temporary extraction directory with
+            // `--appimage-extract-and-run` that is deleted on exit. Either way
+            // `BookReader_Data` must not sit next to the executable, or
+            // downloaded models/books would vanish between runs.
+            appdata_dir.join("BookReader_Data")
         } else if cfg!(debug_assertions) {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .parent()
@@ -52,7 +62,11 @@ impl AppPaths {
         } else {
             let exe_path = std::env::current_exe()
                 .map_err(|e| format!("Failed to determine executable path: {e}"))?;
-            resolve_release_data_dir(&exe_path, &appdata_dir, cfg!(target_os = "macos"))
+            resolve_release_data_dir(
+                &exe_path,
+                &appdata_dir,
+                cfg!(any(target_os = "macos", target_os = "linux")),
+            )
         };
 
         Self::from_roots(appdata_dir, data_dir)
@@ -350,7 +364,7 @@ pub fn bundle_container_dir(exe_path: &Path) -> PathBuf {
     macos_dir.to_path_buf()
 }
 
-fn is_macos_non_portable_container(container: &Path) -> bool {
+fn is_non_portable_container(container: &Path) -> bool {
     let normalized = container.to_string_lossy().replace('\\', "/");
     if normalized.contains("/AppTranslocation/") {
         return true;
@@ -386,17 +400,24 @@ fn dir_is_writable_for_data(candidate: &Path) -> bool {
 }
 
 /// Resolves the release `BookReader_Data` folder for the given executable and config directory.
-/// On macOS, uses `<container>/BookReader_Data` when portable & writable, and otherwise falls back
-/// cleanly to `<appdata_dir>/BookReader_Data` (for mounted `.dmg`, `/Applications`, or App Translocation).
-pub fn resolve_release_data_dir(exe_path: &Path, appdata_dir: &Path, is_macos: bool) -> PathBuf {
-    if !is_macos {
+/// When `portable_with_fallback` is set (macOS and Linux), uses
+/// `<container>/BookReader_Data` when portable & writable, and otherwise falls back
+/// cleanly to `<appdata_dir>/BookReader_Data` (for a mounted `.dmg`, `/Applications`,
+/// App Translocation, a Linux system prefix such as `/usr/bin`, or a read-only
+/// AppImage mount). On Windows the data folder always sits next to the executable.
+pub fn resolve_release_data_dir(
+    exe_path: &Path,
+    appdata_dir: &Path,
+    portable_with_fallback: bool,
+) -> PathBuf {
+    if !portable_with_fallback {
         let base = exe_path.parent().unwrap_or_else(|| Path::new("."));
         return base.join("BookReader_Data");
     }
 
     let container = bundle_container_dir(exe_path);
     let portable_candidate = container.join("BookReader_Data");
-    let non_portable = is_macos_non_portable_container(&container);
+    let non_portable = is_non_portable_container(&container);
 
     if (!non_portable || portable_candidate.is_dir()) && dir_is_writable_for_data(&portable_candidate)
     {
@@ -468,6 +489,37 @@ mod tests {
         assert_eq!(
             resolve_release_data_dir(&win_exe, &appdata, false),
             portable_dir.join("BookReader_Data")
+        );
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn resolves_linux_portable_and_installed_fallbacks() {
+        let root =
+            std::env::temp_dir().join(format!("bookreader_linux_paths_{}", uuid::Uuid::new_v4()));
+        let appdata = root.join("config/Bookreader");
+
+        // Portable Linux layout: writable folder next to the binary is used as-is.
+        let portable_dir = root.join("PortableFolder");
+        fs::create_dir_all(&portable_dir).unwrap();
+        let portable_exe = portable_dir.join("BookReader");
+        assert_eq!(
+            resolve_release_data_dir(&portable_exe, &appdata, true),
+            portable_dir.join("BookReader_Data")
+        );
+
+        // Installed Linux layout: the executable's parent cannot hold the data
+        // folder (simulated with a regular file as the parent, which also fails
+        // when tests run as root, unlike a read-only directory), so resolution
+        // falls back to `<appdata>/BookReader_Data` instead of failing at startup.
+        let blocker = root.join("usr-bin-is-a-file");
+        fs::create_dir_all(&root).unwrap();
+        fs::write(&blocker, b"not a directory").unwrap();
+        let installed_exe = blocker.join("BookReader");
+        assert_eq!(
+            resolve_release_data_dir(&installed_exe, &appdata, true),
+            appdata.join("BookReader_Data")
         );
 
         let _ = fs::remove_dir_all(root);
