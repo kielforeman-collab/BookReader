@@ -106,7 +106,7 @@ jobs:
             fi
           fi
           KS_TMP=""
-          cleanup_ks() { [[ -n "$KS_TMP" ]] && rm -f "$KS_TMP"; }
+          cleanup_ks() { if [[ -n "$KS_TMP" ]]; then rm -f "$KS_TMP"; fi; }
           trap cleanup_ks EXIT
           if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
             KS_TMP="$RUNNER_TEMP/bookreader-release.jks"
