@@ -9,7 +9,9 @@ frontend (`src/`) and Rust backend (`src-tauri/`) as Windows/macOS/Android.
   `chmod +x` it, and run it. Needs FUSE (or `--appimage-extract-and-run`).
 - **Debian/Ubuntu**: install the `.deb` (`sudo apt install ./bookreader_*.deb`);
   it pulls in `libwebkit2gtk-4.1-0`, GTK 3, ALSA, and D-Bus libraries.
-- **Fedora**: build/install the `.rpm` (see below), or use the AppImage.
+- **Fedora**: install the `.rpm` (`sudo dnf install ./BookReader-*.rpm`);
+  it pulls in `webkit2gtk4.1`, GTK 3, ALSA, D-Bus, and OpenSSL libraries.
+  Or use the AppImage.
 
 ## Where data lives
 
