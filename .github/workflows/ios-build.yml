@@ -8,6 +8,10 @@ on:
       - "**.md"
       - "docs/**"
       - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
   workflow_dispatch:
 
 permissions:
