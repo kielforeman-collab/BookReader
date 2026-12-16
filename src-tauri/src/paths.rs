@@ -46,7 +46,9 @@ impl AppPaths {
             std::env::var_os("BOOKREADER_DATA_DIR").filter(|v| !v.is_empty())
         {
             PathBuf::from(override_data)
-        } else if std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty()) {
+        } else if cfg!(target_os = "linux")
+            && std::env::var_os("APPIMAGE").is_some_and(|v| !v.is_empty())
+        {
             // Linux AppImage: the executable lives in a read-only FUSE mount,
             // or in a temporary extraction directory with
             // `--appimage-extract-and-run` that is deleted on exit. Either way

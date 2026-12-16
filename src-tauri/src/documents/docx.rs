@@ -147,16 +147,20 @@ fn collect_docx_paragraph_nodes(
                 text_buf.push_str(t);
             }
         }
-        "tab" | "br" => text_buf.push(' '),
+        "tab" | "br" | "cr" => text_buf.push(' '),
+        "noBreakHyphen" => text_buf.push('-'),
         "blip" => {
-            if let Some(rid) = node
+            let target = node
                 .attributes()
-                .find(|a| a.name() == "embed" || a.name() == "link")
-                .map(|a| a.value())
-                && let Some(target) = rels.get(rid)
-            {
-                let zip_path = normalize_word_target(target);
-                image_urls.push(media_url("docx", book_id, &zip_path));
+                .find(|a| a.name() == "embed")
+                .and_then(|a| rels.get(a.value()))
+                .or_else(|| {
+                    node.attributes()
+                        .find(|a| a.name() == "link")
+                        .and_then(|a| rels.get(a.value()))
+                });
+            if let Some(target) = target {
+                push_docx_image_url(book_id, target, image_urls);
             }
         }
         "imagedata" => {
@@ -166,8 +170,7 @@ fn collect_docx_paragraph_nodes(
                 .map(|a| a.value())
                 && let Some(target) = rels.get(rid)
             {
-                let zip_path = normalize_word_target(target);
-                image_urls.push(media_url("docx", book_id, &zip_path));
+                push_docx_image_url(book_id, target, image_urls);
             }
         }
         _ => {}
@@ -266,8 +269,12 @@ fn render_paragraph(
 
 fn detect_heading_level(p: Node) -> Option<usize> {
     let p_style = p
-        .descendants()
-        .find(|n| n.tag_name().name() == "pStyle")
+        .children()
+        .find(|n| n.is_element() && n.tag_name().name() == "pPr")
+        .and_then(|p_pr| {
+            p_pr.children()
+                .find(|n| n.is_element() && n.tag_name().name() == "pStyle")
+        })
         .and_then(|n| n.attributes().find(|a| a.name() == "val").map(|a| a.value()))?;
     let lower = p_style.to_ascii_lowercase();
     if let Some(rest) = lower.strip_prefix("heading") {
@@ -277,6 +284,25 @@ fn detect_heading_level(p: Node) -> Option<usize> {
     } else {
         None
     }
+}
+
+fn push_docx_image_url(book_id: &str, target: &str, image_urls: &mut Vec<String>) {
+    if is_external_word_target(target) {
+        return;
+    }
+    let zip_path = normalize_word_target(target);
+    if !zip_path.is_empty() {
+        image_urls.push(media_url("docx", book_id, &zip_path));
+    }
+}
+
+fn is_external_word_target(target: &str) -> bool {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
 fn read_rels(archive: &mut ZipArchive<File>) -> HashMap<String, String> {
@@ -291,7 +317,15 @@ fn read_rels(archive: &mut ZipArchive<File>) -> HashMap<String, String> {
         .descendants()
         .filter(|n| n.tag_name().name() == "Relationship")
     {
-        if let (Some(id), Some(target)) = (node.attribute("Id"), node.attribute("Target")) {
+        if node
+            .attribute("TargetMode")
+            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("external"))
+        {
+            continue;
+        }
+        if let (Some(id), Some(target)) = (node.attribute("Id"), node.attribute("Target"))
+            && !is_external_word_target(target)
+        {
             map.insert(id.to_string(), target.to_string());
         }
     }
@@ -299,14 +333,34 @@ fn read_rels(archive: &mut ZipArchive<File>) -> HashMap<String, String> {
 }
 
 fn normalize_word_target(target: &str) -> String {
-    let trimmed = target.trim_start_matches('/');
-    if trimmed.starts_with("word/") {
-        trimmed.to_string()
-    } else if let Some(rel) = trimmed.strip_prefix("../") {
-        rel.to_string()
-    } else {
-        format!("word/{trimmed}")
+    let slash = target.trim().replace('\\', "/");
+    let mut trimmed = slash.as_str();
+    while let Some(rest) = trimmed
+        .strip_prefix('/')
+        .or_else(|| trimmed.strip_prefix("./"))
+    {
+        trimmed = rest;
     }
+    if trimmed.is_empty() {
+        return String::new();
+    }
+
+    let mut stack: Vec<&str> = if trimmed.starts_with("word/") {
+        Vec::new()
+    } else {
+        vec!["word"]
+    };
+
+    for seg in trimmed.split('/') {
+        match seg {
+            "" | "." => {}
+            ".." => {
+                stack.pop();
+            }
+            s => stack.push(s),
+        }
+    }
+    stack.join("/")
 }
 
 pub(crate) fn read_zip_string(archive: &mut ZipArchive<File>, name: &str) -> Result<String, String> {
@@ -323,4 +377,149 @@ pub(crate) fn read_zip_string(archive: &mut ZipArchive<File>, name: &str) -> Res
         return Err(format!("Archive entry {name} exceeds maximum allowed size"));
     }
     Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::BookFormat;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn write_test_docx(rels_xml: Option<&str>, document_xml: &str) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!(
+            "bookreader_docx_test_{}.docx",
+            uuid::Uuid::new_v4()
+        ));
+        let file = File::create(&path).unwrap();
+        let mut zw = zip::ZipWriter::new(file);
+        let opts = SimpleFileOptions::default();
+
+        if let Some(rels) = rels_xml {
+            zw.start_file("word/_rels/document.xml.rels", opts).unwrap();
+            zw.write_all(rels.as_bytes()).unwrap();
+        }
+        zw.start_file("word/document.xml", opts).unwrap();
+        zw.write_all(document_xml.as_bytes()).unwrap();
+        zw.finish().unwrap();
+        path
+    }
+
+    fn test_docx_meta(id: &str) -> BookMeta {
+        BookMeta {
+            id: id.to_string(),
+            title: "Test DOCX".to_string(),
+            format: BookFormat::Docx,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn nested_textbox_heading_does_not_promote_outer_paragraph() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p>
+              <w:r>
+                <w:txbxContent>
+                  <w:p>
+                    <w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
+                    <w:r><w:t>Box</w:t></w:r>
+                  </w:p>
+                </w:txbxContent>
+              </w:r>
+            </w:p>
+            <w:p>
+              <w:pPr><w:pStyle w:val="Heading2"/></w:pPr>
+              <w:r><w:t>Direct Section</w:t></w:r>
+            </w:p>
+          </w:body>
+        </w:document>"#;
+
+        let path = write_test_docx(None, doc_xml);
+        let payload = parse_docx(&path, test_docx_meta("docx-heading")).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(payload.toc.len(), 1);
+        assert_eq!(payload.toc[0].title, "Direct Section");
+        assert_eq!(payload.toc[0].level, 2);
+        assert_eq!(payload.toc[0].sentence_idx, 1);
+
+        let html = &payload.html_chapters[0].html;
+        assert!(html.contains("<p><span class=\"br-sent\" data-sid=\"0\">Box</span></p>"));
+        assert!(html.contains("<h2><span class=\"br-sent\" data-sid=\"1\">Direct Section</span></h2>"));
+        assert!(!html.contains("<h1>"));
+    }
+
+    #[test]
+    fn normalize_word_target_and_skip_external_image_rels() {
+        assert_eq!(normalize_word_target(r"media\pic.png"), "word/media/pic.png");
+        assert_eq!(normalize_word_target(r"media\\pic.png"), "word/media/pic.png");
+        assert_eq!(normalize_word_target("./media/pic.png"), "word/media/pic.png");
+        assert_eq!(normalize_word_target("/word/media/pic.png"), "word/media/pic.png");
+        assert_eq!(normalize_word_target("../media/pic.png"), "media/pic.png");
+
+        let rels_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+          <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media\pic1.png"/>
+          <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="./media/pic2.png"/>
+          <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="/word/media/pic3.png"/>
+          <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.com/ext.png" TargetMode="External"/>
+          <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="http://example.com/http.png"/>
+          <Relationship Id="rId6" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="https://example.com/https.png"/>
+          <Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/ext_mode.png" TargetMode="External"/>
+        </Relationships>"#;
+
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                    xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                    xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+                    xmlns:v="urn:schemas-microsoft-com:vml">
+          <w:body>
+            <w:p>
+              <w:r>
+                <a:blip r:embed="rId1"/>
+                <a:blip r:link="rId2"/>
+                <v:imagedata r:id="rId3"/>
+                <a:blip r:link="rId4"/>
+                <a:blip r:embed="rId5"/>
+                <v:imagedata r:id="rId6"/>
+                <a:blip r:embed="rId7"/>
+                <w:t>Images paragraph.</w:t>
+              </w:r>
+            </w:p>
+          </w:body>
+        </w:document>"#;
+
+        let path = write_test_docx(Some(rels_xml), doc_xml);
+        let payload = parse_docx(&path, test_docx_meta("docx-rels")).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        let html = &payload.html_chapters[0].html;
+        assert_eq!(html.matches("<figure class=\"br-figure\">").count(), 3);
+        assert!(html.contains(&media_url("docx", "docx-rels", "word/media/pic1.png")));
+        assert!(html.contains(&media_url("docx", "docx-rels", "word/media/pic2.png")));
+        assert!(html.contains(&media_url("docx", "docx-rels", "word/media/pic3.png")));
+        assert!(!html.contains("example.com"));
+        assert!(!html.contains("ext_mode.png"));
+    }
+
+    #[test]
+    fn inline_cr_and_no_break_hyphen_join_text_cleanly() {
+        let doc_xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+        <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+          <w:body>
+            <w:p><w:r><w:t>line one</w:t><w:cr/><w:t>line two</w:t></w:r></w:p>
+            <w:p><w:r><w:t>co</w:t><w:noBreakHyphen/><w:t>op</w:t></w:r></w:p>
+          </w:body>
+        </w:document>"#;
+
+        let path = write_test_docx(None, doc_xml);
+        let payload = parse_docx(&path, test_docx_meta("docx-breaks")).unwrap();
+        let _ = std::fs::remove_file(&path);
+
+        assert_eq!(payload.sentences.len(), 2);
+        assert_eq!(payload.sentences[0].text, "line one line two");
+        assert_eq!(payload.sentences[1].text, "co-op");
+    }
 }

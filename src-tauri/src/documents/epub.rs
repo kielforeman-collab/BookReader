@@ -1,6 +1,5 @@
 //! `.epub` e-book parser extracting spine chapters, TOC, sentences, and embedded images.
 
-use crate::documents::docx::read_zip_string;
 use crate::documents::media_url;
 use crate::documents::sentence_split::split_sentences;
 use crate::documents::txt::escape_html;
@@ -14,6 +13,7 @@ use zip::ZipArchive;
 
 const MAX_EPUB_COVER_BYTES: usize = 16 * 1024 * 1024;
 const MAX_EPUB_COVER_XHTML_BYTES: usize = 2 * 1024 * 1024;
+const MAX_EPUB_XML_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Debug)]
 struct ManifestEntry {
@@ -278,33 +278,57 @@ fn read_zip_string_ci(archive: &mut ZipArchive<File>, zip_path: &str) -> Option<
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn read_zip_bytes_ci(
+fn read_zip_entry_bounded<R: Read>(
+    entry: R,
+    zip_path: &str,
+    max_bytes: usize,
+) -> Result<Vec<u8>, String> {
+    let mut buf = Vec::new();
+    entry
+        .take((max_bytes + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("Failed reading {zip_path}: {e}"))?;
+    if buf.len() > max_bytes {
+        return Err(format!("Archive entry {zip_path} exceeds maximum allowed size"));
+    }
+    Ok(buf)
+}
+
+fn read_zip_bytes_ci_result(
     archive: &mut ZipArchive<File>,
     zip_path: &str,
     max_bytes: usize,
-) -> Option<Vec<u8>> {
+) -> Result<Vec<u8>, String> {
     if let Ok(entry) = archive.by_name(zip_path) {
-        let mut buf = Vec::new();
-        entry.take((max_bytes + 1) as u64).read_to_end(&mut buf).ok()?;
-        if !buf.is_empty() && buf.len() <= max_bytes {
-            return Some(buf);
-        }
-        return None;
+        return read_zip_entry_bounded(entry, zip_path, max_bytes);
     }
 
     let matched_name = archive
         .file_names()
         .flatten()
         .find(|name| name.eq_ignore_ascii_case(zip_path))
-        .map(|s| s.into_owned())?;
-    let entry = archive.by_name(&matched_name).ok()?;
-    let mut buf = Vec::new();
-    entry.take((max_bytes + 1) as u64).read_to_end(&mut buf).ok()?;
-    if !buf.is_empty() && buf.len() <= max_bytes {
-        Some(buf)
-    } else {
-        None
-    }
+        .map(|s| s.into_owned())
+        .ok_or_else(|| format!("Missing archive entry {zip_path}"))?;
+
+    let entry = archive
+        .by_name(&matched_name)
+        .map_err(|e| format!("Missing archive entry {zip_path}: {e}"))?;
+    read_zip_entry_bounded(entry, &matched_name, max_bytes)
+}
+
+fn read_zip_bytes_ci(
+    archive: &mut ZipArchive<File>,
+    zip_path: &str,
+    max_bytes: usize,
+) -> Option<Vec<u8>> {
+    read_zip_bytes_ci_result(archive, zip_path, max_bytes)
+        .ok()
+        .filter(|buf| !buf.is_empty())
+}
+
+fn read_epub_zip_string(archive: &mut ZipArchive<File>, zip_path: &str) -> Result<String, String> {
+    let bytes = read_zip_bytes_ci_result(archive, zip_path, MAX_EPUB_XML_BYTES)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 pub(crate) fn detect_raster_ext(bytes: &[u8]) -> Option<&'static str> {
@@ -327,18 +351,20 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
     let file = File::open(path).map_err(|e| format!("Failed opening EPUB: {e}"))?;
     let mut archive = ZipArchive::new(file).map_err(|e| format!("Invalid EPUB zip archive: {e}"))?;
 
-    let container_xml = read_zip_string(&mut archive, "META-INF/container.xml")?;
+    let container_xml = read_epub_zip_string(&mut archive, "META-INF/container.xml")?;
     let container_doc =
         Document::parse(&container_xml).map_err(|e| format!("Invalid container.xml: {e}"))?;
-    let opf_path = container_doc
+    let raw_opf_path = container_doc
         .descendants()
         .find(|n| n.tag_name().name() == "rootfile")
         .and_then(|n| n.attribute("full-path"))
-        .ok_or_else(|| "EPUB missing rootfile full-path".to_string())?
-        .to_string();
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "EPUB missing rootfile full-path".to_string())?;
+    let opf_path = resolve_zip_path("", raw_opf_path);
 
     let opf_dir = parent_dir(&opf_path);
-    let opf_xml = read_zip_string(&mut archive, &opf_path)?;
+    let opf_xml = read_epub_zip_string(&mut archive, &opf_path)?;
     let opf_doc = Document::parse(&opf_xml).map_err(|e| format!("Invalid OPF XML: {e}"))?;
 
     if book.title.is_empty()
@@ -355,11 +381,22 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
     let mut manifest: HashMap<String, String> = HashMap::new();
     let mut manifest_order: Vec<String> = Vec::new();
     let mut ncx_path: Option<String> = None;
+    let mut nav_path: Option<String> = None;
     for item in opf_doc.descendants().filter(|n| n.tag_name().name() == "item") {
         if let (Some(id), Some(href)) = (item.attribute("id"), item.attribute("href")) {
             let resolved = resolve_zip_path(&opf_dir, href);
-            if item.attribute("media-type") == Some("application/x-dtbncx+xml") {
+            if item
+                .attribute("media-type")
+                .is_some_and(|mt| mt.trim().eq_ignore_ascii_case("application/x-dtbncx+xml"))
+            {
                 ncx_path = Some(resolved.clone());
+            }
+            if nav_path.is_none()
+                && item
+                    .attribute("properties")
+                    .is_some_and(|props| props.split_whitespace().any(|p| p.eq_ignore_ascii_case("nav")))
+            {
+                nav_path = Some(resolved.clone());
             }
             manifest.insert(id.to_string(), resolved.clone());
             manifest_order.push(resolved);
@@ -381,7 +418,7 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
     // Fallback if spine was empty: use HTML/XHTML manifest entries in manifest declaration order
     if spine_files.is_empty() {
         for p in manifest_order {
-            if p.ends_with(".xhtml") || p.ends_with(".html") || p.ends_with(".htm") {
+            if is_xhtml_path(&p) {
                 spine_files.push(p);
             }
         }
@@ -391,14 +428,22 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
         .as_deref()
         .map(|p| read_ncx_titles(&mut archive, p))
         .unwrap_or_default();
+    let toc_titles = if ncx_titles.is_empty() {
+        nav_path
+            .as_deref()
+            .map(|p| read_nav_titles(&mut archive, p))
+            .unwrap_or_default()
+    } else {
+        ncx_titles
+    };
 
     let mut sentences: Vec<SentenceItem> = Vec::new();
     let mut toc: Vec<TocEntry> = Vec::new();
     let mut html_chapters: Vec<ChapterHtml> = Vec::new();
     let mut paragraph_idx = 0usize;
 
-    for (chap_idx, chapter_zip_path) in spine_files.iter().enumerate() {
-        let Ok(raw_xhtml) = read_zip_string(&mut archive, chapter_zip_path) else {
+    for chapter_zip_path in &spine_files {
+        let Ok(raw_xhtml) = read_epub_zip_string(&mut archive, chapter_zip_path) else {
             continue;
         };
         let xhtml = sanitize_epub_xhtml_for_xml(&raw_xhtml);
@@ -407,10 +452,12 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
             continue;
         };
 
+        let chap_idx = html_chapters.len();
         let chapter_dir = parent_dir(chapter_zip_path);
         let start_sid = sentences.len();
         let mut chap_html = String::with_capacity(xhtml.len());
-        let mut inferred_title: Option<String> = ncx_titles.get(chapter_zip_path).cloned();
+        let mut inferred_title: Option<String> =
+            toc_titles.get(&chapter_zip_path.to_ascii_lowercase()).cloned();
 
         if let Some(body) = doc.descendants().find(|n| n.tag_name().name() == "body") {
             for child in body.children() {
@@ -922,7 +969,7 @@ fn collect_text_into(node: Node, buf: &mut String) {
 
 fn read_ncx_titles(archive: &mut ZipArchive<File>, ncx_path: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let Ok(raw_xml) = read_zip_string(archive, ncx_path) else {
+    let Ok(raw_xml) = read_epub_zip_string(archive, ncx_path) else {
         return map;
     };
     let xml = sanitize_epub_xhtml_for_xml(&raw_xml);
@@ -935,16 +982,142 @@ fn read_ncx_titles(archive: &mut ZipArchive<File>, ncx_path: &str) -> HashMap<St
             .children()
             .find(|n| n.tag_name().name() == "navLabel")
             .and_then(|l| l.descendants().find(|n| n.tag_name().name() == "text"))
-            .and_then(|t| t.text())
-            .map(str::trim);
+            .map(collect_text)
+            .filter(|t| !t.is_empty());
         let src = np
             .children()
             .find(|n| n.tag_name().name() == "content")
             .and_then(|c| c.attribute("src"));
         if let (Some(label), Some(src)) = (label, src) {
-            let clean_src = src.split('#').next().unwrap_or(src);
+            let clean_src = src.split('#').next().unwrap_or(src).trim();
+            if clean_src.is_empty() {
+                continue;
+            }
             let resolved = resolve_zip_path(&ncx_dir, clean_src);
-            map.entry(resolved).or_insert_with(|| label.to_string());
+            if !resolved.is_empty() {
+                map.entry(resolved.to_ascii_lowercase())
+                    .or_insert(label);
+            }
+        }
+    }
+    map
+}
+
+fn inject_epub_namespace(xml: &str) -> Option<String> {
+    let lower = xml.to_ascii_lowercase();
+    let idx = lower.find("<html").or_else(|| lower.find("<nav"))?;
+    let tag_len = if lower[idx..].starts_with("<html") { 5 } else { 4 };
+    let after = idx + tag_len;
+    let next = xml.as_bytes().get(after).copied()?;
+    if !next.is_ascii_whitespace() && next != b'>' {
+        return None;
+    }
+    let mut patched = String::with_capacity(xml.len() + 48);
+    patched.push_str(&xml[..after]);
+    patched.push_str(r#" xmlns:epub="http://www.idpf.org/2007/ops""#);
+    patched.push_str(&xml[after..]);
+    Some(patched)
+}
+
+fn read_nav_titles(archive: &mut ZipArchive<File>, nav_path: &str) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(raw_xml) = read_epub_zip_string(archive, nav_path) else {
+        return map;
+    };
+    let mut xml = sanitize_epub_xhtml_for_xml(&raw_xml);
+    let doc = match Document::parse(&xml) {
+        Ok(d) => d,
+        Err(_) if xml.contains("epub:") && !xml.contains("xmlns:epub") => {
+            let Some(patched) = inject_epub_namespace(&xml) else {
+                return map;
+            };
+            xml = patched;
+            let Ok(d) = Document::parse(&xml) else {
+                return map;
+            };
+            d
+        }
+        Err(_) => return map,
+    };
+
+    let nav_dir = parent_dir(nav_path);
+    let all_navs: Vec<Node> = doc
+        .descendants()
+        .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("nav"))
+        .collect();
+
+    let is_toc_nav = |n: &Node| -> bool {
+        n.attributes().any(|a| {
+            let name = a.name();
+            (name.eq_ignore_ascii_case("type")
+                && a.value()
+                    .split_whitespace()
+                    .any(|t| t.eq_ignore_ascii_case("toc")))
+                || (name.eq_ignore_ascii_case("role")
+                    && a.value()
+                        .split_whitespace()
+                        .any(|t| t.eq_ignore_ascii_case("doc-toc")))
+        })
+    };
+
+    let is_excluded_nav = |n: &Node| -> bool {
+        n.attributes().any(|a| {
+            a.name().eq_ignore_ascii_case("type")
+                && a.value().split_whitespace().any(|t| {
+                    t.eq_ignore_ascii_case("landmarks")
+                        || t.eq_ignore_ascii_case("page-list")
+                        || t.eq_ignore_ascii_case("loi")
+                        || t.eq_ignore_ascii_case("lot")
+                })
+        })
+    };
+
+    let target_navs: Vec<Node> = {
+        let explicit: Vec<Node> = all_navs.iter().copied().filter(is_toc_nav).collect();
+        if !explicit.is_empty() {
+            explicit
+        } else {
+            let by_id: Vec<Node> = all_navs
+                .iter()
+                .copied()
+                .filter(|n| {
+                    n.attribute("id")
+                        .is_some_and(|id| id.to_ascii_lowercase().contains("toc"))
+                })
+                .collect();
+            if !by_id.is_empty() {
+                by_id
+            } else {
+                all_navs
+                    .into_iter()
+                    .filter(|n| !is_excluded_nav(n))
+                    .take(1)
+                    .collect()
+            }
+        }
+    };
+
+    for nav in target_navs {
+        for a in nav
+            .descendants()
+            .filter(|n| n.is_element() && n.tag_name().name().eq_ignore_ascii_case("a"))
+        {
+            let Some(href) = a.attribute("href") else {
+                continue;
+            };
+            let clean_src = href.split('#').next().unwrap_or(href).trim();
+            if clean_src.is_empty() {
+                continue;
+            }
+            let label = collect_text(a);
+            if label.is_empty() {
+                continue;
+            }
+            let resolved = resolve_zip_path(&nav_dir, clean_src);
+            if !resolved.is_empty() {
+                map.entry(resolved.to_ascii_lowercase())
+                    .or_insert(label);
+            }
         }
     }
     map
@@ -1135,26 +1308,352 @@ fn decode_html_entity(name: &str) -> Option<&'static str> {
         "agrave" => Some("à"),
         "Agrave" => Some("À"),
         "acirc" => Some("â"),
+        "Acirc" => Some("Â"),
+        "atilde" => Some("ã"),
+        "Atilde" => Some("Ã"),
         "auml" => Some("ä"),
+        "Auml" => Some("Ä"),
+        "aelig" => Some("æ"),
+        "AElig" => Some("Æ"),
         "ccedil" => Some("ç"),
         "Ccedil" => Some("Ç"),
         "eacute" => Some("é"),
         "Eacute" => Some("É"),
         "egrave" => Some("è"),
+        "Egrave" => Some("È"),
         "ecirc" => Some("ê"),
+        "Ecirc" => Some("Ê"),
         "euml" => Some("ë"),
+        "Euml" => Some("Ë"),
         "iacute" => Some("í"),
+        "Iacute" => Some("Í"),
+        "igrave" => Some("ì"),
+        "Igrave" => Some("Ì"),
         "icirc" => Some("î"),
+        "Icirc" => Some("Î"),
         "iuml" => Some("ï"),
+        "Iuml" => Some("Ï"),
         "ntilde" => Some("ñ"),
         "Ntilde" => Some("Ñ"),
         "oacute" => Some("ó"),
+        "Oacute" => Some("Ó"),
+        "ograve" => Some("ò"),
+        "Ograve" => Some("Ò"),
         "ocirc" => Some("ô"),
+        "Ocirc" => Some("Ô"),
+        "otilde" => Some("õ"),
+        "Otilde" => Some("Õ"),
         "ouml" => Some("ö"),
+        "Ouml" => Some("Ö"),
+        "oelig" => Some("œ"),
+        "OElig" => Some("Œ"),
+        "szlig" => Some("ß"),
         "uacute" => Some("ú"),
+        "Uacute" => Some("Ú"),
+        "ugrave" => Some("ù"),
+        "Ugrave" => Some("Ù"),
         "ucirc" => Some("û"),
+        "Ucirc" => Some("Û"),
         "uuml" => Some("ü"),
         "Uuml" => Some("Ü"),
+        "yacute" => Some("ý"),
+        "Yacute" => Some("Ý"),
+        "yuml" => Some("ÿ"),
+        "Yuml" => Some("Ÿ"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::BookFormat;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn write_test_epub(name: &str, spine_ids: &[&str], manifest_items: &[(&str, &str)], files: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("bookreader_epub_{}_{}.epub", name, uuid::Uuid::new_v4()));
+        let f = File::create(&path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+
+        zw.start_file("META-INF/container.xml", opts).unwrap();
+        zw.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ).unwrap();
+
+        let mut opf = String::from(
+            r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test EPUB</dc:title></metadata><manifest>"#,
+        );
+        for (id, href) in manifest_items {
+            opf.push_str(&format!(
+                r#"<item id="{id}" href="{href}" media-type="application/xhtml+xml"/>"#
+            ));
+        }
+        opf.push_str("</manifest><spine>");
+        for idref in spine_ids {
+            opf.push_str(&format!(r#"<itemref idref="{idref}"/>"#));
+        }
+        opf.push_str("</spine></package>");
+
+        zw.start_file("OEBPS/content.opf", opts).unwrap();
+        zw.write_all(opf.as_bytes()).unwrap();
+
+        for (rel_path, content) in files {
+            zw.start_file(*rel_path, opts).unwrap();
+            zw.write_all(content).unwrap();
+        }
+        zw.finish().unwrap();
+        path
+    }
+
+    fn test_book_meta(id: &str) -> BookMeta {
+        BookMeta {
+            id: id.to_string(),
+            format: BookFormat::Epub,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parse_epub_empty_cover_keeps_chapter_idx_aligned() {
+        let epub_path = write_test_epub(
+            "empty_cover",
+            &["cover", "c1", "c2"],
+            &[
+                ("cover", "cover.xhtml"),
+                ("c1", "ch1.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/cover.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>   </body></html>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub-empty-cover")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.html_chapters.len(), 2);
+        assert_eq!(payload.toc.len(), 2);
+        assert_eq!(payload.sentences.len(), 2);
+        assert_eq!(payload.sentences[0].text, "First chapter.");
+        assert_eq!(payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(payload.sentences[1].text, "Second chapter.");
+        assert_eq!(payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(payload.toc[0].sentence_idx, 0);
+        assert_eq!(payload.toc[1].sentence_idx, 1);
+    }
+
+    #[test]
+    fn parse_epub_missing_or_unparseable_mid_spine_keeps_chapter_idx_aligned() {
+        let missing_path = write_test_epub(
+            "missing_mid",
+            &["c1", "missing", "c2"],
+            &[
+                ("c1", "ch1.xhtml"),
+                ("missing", "missing.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        let missing_payload = parse_epub(&missing_path, test_book_meta("epub-missing-mid")).unwrap();
+        let _ = std::fs::remove_file(&missing_path);
+
+        assert_eq!(missing_payload.html_chapters.len(), 2);
+        assert_eq!(missing_payload.toc.len(), 2);
+        assert_eq!(missing_payload.sentences.len(), 2);
+        assert_eq!(missing_payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(missing_payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(missing_payload.toc[0].sentence_idx, 0);
+        assert_eq!(missing_payload.toc[1].sentence_idx, 1);
+
+        let broken_path = write_test_epub(
+            "broken_mid",
+            &["c1", "broken", "c2"],
+            &[
+                ("c1", "ch1.xhtml"),
+                ("broken", "broken.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/broken.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        let broken_payload = parse_epub(&broken_path, test_book_meta("epub-broken-mid")).unwrap();
+        let _ = std::fs::remove_file(&broken_path);
+
+        assert_eq!(broken_payload.html_chapters.len(), 2);
+        assert_eq!(broken_payload.toc.len(), 2);
+        assert_eq!(broken_payload.sentences.len(), 2);
+        assert_eq!(broken_payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(broken_payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(broken_payload.toc[0].sentence_idx, 0);
+        assert_eq!(broken_payload.toc[1].sentence_idx, 1);
+    }
+
+    #[test]
+    fn parse_epub_image_only_cover_advances_chapter_idx_to_one() {
+        let epub_path = write_test_epub(
+            "image_cover",
+            &["cover", "c1"],
+            &[
+                ("cover", "cover.xhtml"),
+                ("c1", "ch1.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/cover.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><img src="cover.png" alt="Cover"/></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub-image-cover")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.html_chapters.len(), 2);
+        assert_eq!(payload.toc.len(), 2);
+        assert!(payload.html_chapters[0].html.contains("OEBPS/cover.png"));
+        assert_eq!(payload.toc[0].sentence_idx, 0);
+        assert_eq!(payload.toc[1].sentence_idx, 0);
+        assert_eq!(payload.sentences.len(), 1);
+        assert_eq!(payload.sentences[0].text, "First chapter.");
+        assert_eq!(payload.sentences[0].chapter_idx, Some(1));
+    }
+
+    #[test]
+    fn parse_epub_case_insensitive_zip_paths_parses_chapters() {
+        let epub_path = std::env::temp_dir().join(format!(
+            "bookreader_epub_ci_{}.epub",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let f = File::create(&epub_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+
+            zw.start_file("meta-inf/container.xml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+
+            zw.start_file("content.opf", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Case Test</dc:title></metadata><manifest><item id="c1" href="OEBPS/Chapter1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+            )
+            .unwrap();
+
+            zw.start_file("OEBPS/chapter1.xhtml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Case-insensitive lookup succeeded.</p></body></html>"#,
+            )
+            .unwrap();
+            zw.finish().unwrap();
+        }
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub-ci")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.book.title, "Case Test");
+        assert_eq!(payload.html_chapters.len(), 1);
+        assert_eq!(payload.toc.len(), 1);
+        assert_eq!(payload.sentences.len(), 1);
+        assert_eq!(payload.sentences[0].text, "Case-insensitive lookup succeeded.");
+    }
+
+    #[test]
+    fn parse_epub3_nav_xhtml_assigns_toc_and_chapter_titles() {
+        let epub_path = std::env::temp_dir().join(format!(
+            "bookreader_epub3_nav_{}.epub",
+            uuid::Uuid::new_v4()
+        ));
+        {
+            let f = File::create(&epub_path).unwrap();
+            let mut zw = zip::ZipWriter::new(f);
+            let opts = SimpleFileOptions::default();
+
+            zw.start_file("META-INF/container.xml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+            )
+            .unwrap();
+
+            zw.start_file("OEBPS/content.opf", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>EPUB 3 Nav Book</dc:title></metadata><manifest><item id="nav" href="nav.xhtml" properties="nav" media-type="application/xhtml+xml"/><item id="c1" href="ch1.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="c1"/></spine></package>"#,
+            )
+            .unwrap();
+
+            zw.start_file("OEBPS/nav.xhtml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="landmarks"><ol><li><a href="ch1.xhtml">Start</a></li></ol></nav><nav epub:type="toc"><ol><li><a href="ch1.xhtml#sec1">Opening Act</a></li></ol></nav></body></html>"#,
+            )
+            .unwrap();
+
+            zw.start_file("OEBPS/ch1.xhtml", opts).unwrap();
+            zw.write_all(
+                br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p id="sec1">The curtain rises.</p></body></html>"#,
+            )
+            .unwrap();
+            zw.finish().unwrap();
+        }
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub3-nav")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.toc.len(), 1);
+        assert_eq!(payload.html_chapters.len(), 1);
+        assert_eq!(payload.toc[0].title, "Opening Act");
+        assert_eq!(payload.html_chapters[0].title, "Opening Act");
+        assert_eq!(payload.sentences.len(), 1);
+        assert_eq!(payload.sentences[0].text, "The curtain rises.");
+    }
+
+    #[test]
+    fn sanitize_epub_xhtml_decodes_european_entities() {
+        let raw = r#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>&szlig; &oelig; &OElig; &aelig; &AElig; &atilde; &Atilde; &otilde; &Otilde; &igrave; &ograve; &ugrave; &Auml; &Ouml; &Egrave; &Ecirc; &Acirc; &Ocirc; &Ugrave;</p></body></html>"#;
+        let sanitized = sanitize_epub_xhtml_for_xml(raw);
+        let doc = Document::parse(&sanitized).expect("sanitized XHTML must parse as strict XML");
+        let body = doc.descendants().find(|n| n.tag_name().name() == "body").unwrap();
+        assert_eq!(
+            collect_text(body),
+            "ß œ Œ æ Æ ã Ã õ Õ ì ò ù Ä Ö È Ê Â Ô Ù"
+        );
     }
 }

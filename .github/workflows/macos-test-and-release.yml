@@ -124,6 +124,7 @@ jobs:
           - **Windows (x64 Portable)**: \`BookReader.exe\` — place in its own folder (creates \`BookReader_Data/\` next to it). See [windows/README.md](windows/README.md).
           - **macOS Apple Silicon (M1–M4, Portable)**: \`BookReader-macos-arm64-portable.dmg\` — drag \`BookReader.app\` into its own folder (creates \`BookReader_Data/\` next to it). See [macos/README.md](macos/README.md).
           - **macOS Intel (x64, Portable)**: \`BookReader-macos-x64-portable.dmg\` — drag \`BookReader.app\` into its own folder.
+          - **Linux (x86_64 & arm64)**: \`BookReader-linux-x86_64.AppImage\` / \`BookReader-linux-arm64.AppImage\` (plus \`.deb\` and \`.rpm\` packages) — see [linux/README.md](linux/README.md).
           - **Android (Phones & Tablets, Signed APK)**: \`BookReader-android-arm64.apk\` — registered & signed for normal sideloading without Developer Mode. See [android/README.md](android/README.md).
 
           > **First-launch note:** Windows and macOS standalone builds are unsigned (on Windows click **More info → Run anyway**; on macOS **Right-click → Open** or run \`xattr -cr BookReader.app\`). On Android, allow **"Install unknown apps"** for your browser/file manager if prompted.

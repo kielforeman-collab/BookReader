@@ -8,7 +8,7 @@ import { escapeHtml } from "./sidebar";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
-interface RectNorm {
+export interface RectNorm {
   page: number;
   x: number;
   y: number;
@@ -25,7 +25,7 @@ interface PdfSpan {
   h: number;
 }
 
-interface PdfLine {
+export interface PdfLine {
   page: number;
   text: string;
   x: number;
@@ -1572,7 +1572,7 @@ function groupSpansIntoLines(spans: PdfSpan[]): PdfLine[] {
  * preserving de-hyphenation across wrapped lines/pages and mapping each
  * sentence back to its multi-line PDF bounding rects.
  */
-function buildStitchedPdfSentences(lines: PdfLine[]): {
+export function buildStitchedPdfSentences(lines: PdfLine[]): {
   sentences: SentenceItem[];
   rects: RectNorm[][];
 } {
@@ -1608,13 +1608,14 @@ function buildStitchedPdfSentences(lines: PdfLine[]): {
     // De-hyphenate wrapped word across line or page boundary
     if (curPara.length > 0) {
       const prev = curPara[curPara.length - 1];
+      const trimmedNext = lineText.trimStart();
       if (
-        prev.text.endsWith("-") &&
-        prev.text.length > 2 &&
-        /^[a-z]/.test(lineText)
+        /\p{L}[-\u00AD\u2010]\s*$/u.test(prev.text) &&
+        /^\p{Ll}/u.test(trimmedNext)
       ) {
-        prev.text = prev.text.slice(0, -1);
-      } else if (!prev.text.endsWith(" ")) {
+        prev.text = prev.text.replace(/[-\u00AD\u2010]\s*$/, "");
+        lineText = trimmedNext;
+      } else if (!/\s$/.test(prev.text)) {
         prev.text += " ";
       }
     }
@@ -1682,7 +1683,7 @@ function buildStitchedPdfSentences(lines: PdfLine[]): {
 const MAX_PDF_SENTENCE_CHARS = 320;
 const PDF_CLOSING_DELIMS = new Set(['"', "'", "”", "’", ")", "]", "}", "»", "」", "』", "】", "》", "）"]);
 
-function splitParagraphKeepOffsets(
+export function splitParagraphKeepOffsets(
   paragraph: string,
 ): Array<{ text: string; start: number; end: number }> {
   const out: Array<{ text: string; start: number; end: number }> = [];
@@ -1714,9 +1715,14 @@ function splitParagraphKeepOffsets(
     if (bufferStart < 0) bufferStart = mStart;
     bufferText += raw;
 
-    // Protect short abbreviations like "Dr.", "Mr.", "U.S.", decimals
+    // Protect short abbreviations like "Dr.", "Mr.", "U.S.", "Ph.D.", "Fig.", and inline decimals/dots
     const trimmed = bufferText.trim();
-    if (/(?:\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e)|\d)\.$/.test(trimmed)) {
+    const endsWithSingleDot = /(?:^|[^.])\.$/.test(raw);
+    const nextIsAlphaNum = mEnd < paragraph.length && /^[\p{L}\d]/u.test(paragraph[mEnd]);
+    if (
+      (endsWithSingleDot && nextIsAlphaNum) ||
+      /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|vs|etc|e\.g|i\.e|U\.S(?:\.A)?|U\.K|Ph\.D|No|Fig|Ch|Vol|pp)\.$/.test(trimmed)
+    ) {
       continue;
     }
     pushTrimmed(bufferStart, mEnd, bufferText);

@@ -22,7 +22,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-bundles=("${@:-deb,appimage}")
+if [[ $# -eq 0 ]]; then
+  bundles=(deb appimage)
+else
+  bundles=("$@")
+fi
+for bundle in "${bundles[@]}"; do
+  case "$bundle" in
+    deb|appimage|rpm) ;;
+    *)
+      echo "Unknown bundle: $bundle (expected deb, appimage, or rpm)" >&2
+      exit 2
+      ;;
+  esac
+done
 # Join args with commas for --bundles a,b,c
 IFS=,
 bundle_list="${bundles[*]}"

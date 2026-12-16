@@ -5,6 +5,8 @@ import playbackServiceKtRaw from "../android/kotlin/BookReaderPlaybackService.kt
 import mediaKeysRsRaw from "../src-tauri/src/media_keys.rs?raw";
 import libRsRaw from "../src-tauri/src/lib.rs?raw";
 import verifyScriptRaw from "../scripts/verify.ps1?raw";
+import linuxBuildShRaw from "../linux/build.sh?raw";
+import macosWorkflowRaw from "../.github/workflows/macos-test-and-release.yml?raw";
 
 interface SpawnSyncResult {
   status: number | null;
@@ -172,5 +174,13 @@ describe("verification and CI workflow guardrails", () => {
   it("registers bookmedia custom protocol asynchronously so ZIP/cover I/O never blocks the UI thread", () => {
     expect(libRsRaw).toContain('.register_asynchronous_uri_scheme_protocol("bookmedia"');
     expect(libRsRaw).not.toContain('.register_uri_scheme_protocol("bookmedia"');
+  });
+
+  it("keeps linux/build.sh LF-encoded with valid default bundle args and documents Linux in release notes", () => {
+    expect(linuxBuildShRaw).not.toContain("\r\n");
+    expect(linuxBuildShRaw).not.toContain("${@:-deb,appimage}");
+    expect(linuxBuildShRaw).toContain("if [[ $# -eq 0 ]]; then");
+    expect(linuxBuildShRaw).toContain("bundles=(deb appimage)");
+    expect(macosWorkflowRaw).toContain("BookReader-linux-x86_64.AppImage");
   });
 });
