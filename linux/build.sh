@@ -22,7 +22,11 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-bundles=("${@:-deb,appimage}")
+if [[ $# -eq 0 ]]; then
+  bundles=(deb appimage)
+else
+  bundles=("$@")
+fi
 for bundle in "${bundles[@]}"; do
   case "$bundle" in
     deb|appimage|rpm) ;;
