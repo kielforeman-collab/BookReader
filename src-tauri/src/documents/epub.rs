@@ -397,7 +397,7 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
     let mut html_chapters: Vec<ChapterHtml> = Vec::new();
     let mut paragraph_idx = 0usize;
 
-    for (chap_idx, chapter_zip_path) in spine_files.iter().enumerate() {
+    for chapter_zip_path in &spine_files {
         let Ok(raw_xhtml) = read_zip_string(&mut archive, chapter_zip_path) else {
             continue;
         };
@@ -407,6 +407,7 @@ pub fn parse_epub(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, St
             continue;
         };
 
+        let chap_idx = html_chapters.len();
         let chapter_dir = parent_dir(chapter_zip_path);
         let start_sid = sentences.len();
         let mut chap_html = String::with_capacity(xhtml.len());
@@ -1156,5 +1157,198 @@ fn decode_html_entity(name: &str) -> Option<&'static str> {
         "uuml" => Some("ü"),
         "Uuml" => Some("Ü"),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::BookFormat;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+
+    fn write_test_epub(name: &str, spine_ids: &[&str], manifest_items: &[(&str, &str)], files: &[(&str, &[u8])]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("bookreader_epub_{}_{}.epub", name, uuid::Uuid::new_v4()));
+        let f = File::create(&path).unwrap();
+        let mut zw = zip::ZipWriter::new(f);
+        let opts = SimpleFileOptions::default();
+
+        zw.start_file("META-INF/container.xml", opts).unwrap();
+        zw.write_all(
+            br#"<?xml version="1.0"?><container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>"#,
+        ).unwrap();
+
+        let mut opf = String::from(
+            r#"<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test EPUB</dc:title></metadata><manifest>"#,
+        );
+        for (id, href) in manifest_items {
+            opf.push_str(&format!(
+                r#"<item id="{id}" href="{href}" media-type="application/xhtml+xml"/>"#
+            ));
+        }
+        opf.push_str("</manifest><spine>");
+        for idref in spine_ids {
+            opf.push_str(&format!(r#"<itemref idref="{idref}"/>"#));
+        }
+        opf.push_str("</spine></package>");
+
+        zw.start_file("OEBPS/content.opf", opts).unwrap();
+        zw.write_all(opf.as_bytes()).unwrap();
+
+        for (rel_path, content) in files {
+            zw.start_file(*rel_path, opts).unwrap();
+            zw.write_all(content).unwrap();
+        }
+        zw.finish().unwrap();
+        path
+    }
+
+    fn test_book_meta(id: &str) -> BookMeta {
+        BookMeta {
+            id: id.to_string(),
+            format: BookFormat::Epub,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn parse_epub_empty_cover_keeps_chapter_idx_aligned() {
+        let epub_path = write_test_epub(
+            "empty_cover",
+            &["cover", "c1", "c2"],
+            &[
+                ("cover", "cover.xhtml"),
+                ("c1", "ch1.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/cover.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body>   </body></html>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub-empty-cover")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.html_chapters.len(), 2);
+        assert_eq!(payload.toc.len(), 2);
+        assert_eq!(payload.sentences.len(), 2);
+        assert_eq!(payload.sentences[0].text, "First chapter.");
+        assert_eq!(payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(payload.sentences[1].text, "Second chapter.");
+        assert_eq!(payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(payload.toc[0].sentence_idx, 0);
+        assert_eq!(payload.toc[1].sentence_idx, 1);
+    }
+
+    #[test]
+    fn parse_epub_missing_or_unparseable_mid_spine_keeps_chapter_idx_aligned() {
+        let missing_path = write_test_epub(
+            "missing_mid",
+            &["c1", "missing", "c2"],
+            &[
+                ("c1", "ch1.xhtml"),
+                ("missing", "missing.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        let missing_payload = parse_epub(&missing_path, test_book_meta("epub-missing-mid")).unwrap();
+        let _ = std::fs::remove_file(&missing_path);
+
+        assert_eq!(missing_payload.html_chapters.len(), 2);
+        assert_eq!(missing_payload.toc.len(), 2);
+        assert_eq!(missing_payload.sentences.len(), 2);
+        assert_eq!(missing_payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(missing_payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(missing_payload.toc[0].sentence_idx, 0);
+        assert_eq!(missing_payload.toc[1].sentence_idx, 1);
+
+        let broken_path = write_test_epub(
+            "broken_mid",
+            &["c1", "broken", "c2"],
+            &[
+                ("c1", "ch1.xhtml"),
+                ("broken", "broken.xhtml"),
+                ("c2", "ch2.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+                (
+                    "OEBPS/broken.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Unclosed"#,
+                ),
+                (
+                    "OEBPS/ch2.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>Second chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+        let broken_payload = parse_epub(&broken_path, test_book_meta("epub-broken-mid")).unwrap();
+        let _ = std::fs::remove_file(&broken_path);
+
+        assert_eq!(broken_payload.html_chapters.len(), 2);
+        assert_eq!(broken_payload.toc.len(), 2);
+        assert_eq!(broken_payload.sentences.len(), 2);
+        assert_eq!(broken_payload.sentences[0].chapter_idx, Some(0));
+        assert_eq!(broken_payload.sentences[1].chapter_idx, Some(1));
+        assert_eq!(broken_payload.toc[0].sentence_idx, 0);
+        assert_eq!(broken_payload.toc[1].sentence_idx, 1);
+    }
+
+    #[test]
+    fn parse_epub_image_only_cover_advances_chapter_idx_to_one() {
+        let epub_path = write_test_epub(
+            "image_cover",
+            &["cover", "c1"],
+            &[
+                ("cover", "cover.xhtml"),
+                ("c1", "ch1.xhtml"),
+            ],
+            &[
+                (
+                    "OEBPS/cover.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><img src="cover.png" alt="Cover"/></body></html>"#,
+                ),
+                (
+                    "OEBPS/ch1.xhtml",
+                    br#"<?xml version="1.0"?><html xmlns="http://www.w3.org/1999/xhtml"><body><p>First chapter.</p></body></html>"#,
+                ),
+            ],
+        );
+
+        let payload = parse_epub(&epub_path, test_book_meta("epub-image-cover")).unwrap();
+        let _ = std::fs::remove_file(&epub_path);
+
+        assert_eq!(payload.html_chapters.len(), 2);
+        assert_eq!(payload.toc.len(), 2);
+        assert!(payload.html_chapters[0].html.contains("OEBPS/cover.png"));
+        assert_eq!(payload.toc[0].sentence_idx, 0);
+        assert_eq!(payload.toc[1].sentence_idx, 0);
+        assert_eq!(payload.sentences.len(), 1);
+        assert_eq!(payload.sentences[0].text, "First chapter.");
+        assert_eq!(payload.sentences[0].chapter_idx, Some(1));
     }
 }
