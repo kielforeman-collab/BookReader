@@ -2,13 +2,13 @@
 
 use crate::models::AudioInterruptionSettings;
 use crate::tts::TtsController;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use souvlaki::{MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
 use std::path::Path;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::path::PathBuf;
 use std::sync::Arc;
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 use std::sync::Mutex;
 #[cfg(target_os = "android")]
 use std::sync::OnceLock;
@@ -24,7 +24,7 @@ pub struct MediaTrackMeta<'a> {
 
 /// Formats a local cover image path into the exact `file://` URL format expected by `souvlaki`
 /// on Windows (`file://C:\path\to\cover.jpg`) vs macOS/Linux (`file:///path/with%20spaces/cover.jpg`).
-#[cfg_attr(target_os = "android", allow(dead_code))]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 pub(crate) fn format_souvlaki_cover_url(path: &Path, is_windows: bool) -> Option<String> {
     let raw = path.to_str()?;
     if raw.trim().is_empty() {
@@ -57,7 +57,7 @@ pub(crate) fn format_souvlaki_cover_url(path: &Path, is_windows: bool) -> Option
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub struct MediaKeysBridge {
     controls: Mutex<Option<MediaControls>>,
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
@@ -65,7 +65,7 @@ pub struct MediaKeysBridge {
     had_cover: Mutex<bool>,
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl MediaKeysBridge {
     pub fn init(app: &AppHandle, tts: Arc<TtsController>, covers_dir: PathBuf) -> Self {
         let controls = create_controls(app, tts);
@@ -137,12 +137,12 @@ fn windows_fallback_cover_path(covers_dir: &Path) -> Option<PathBuf> {
     Some(path)
 }
 
-#[cfg(all(not(target_os = "windows"), not(target_os = "android")))]
+#[cfg(all(not(target_os = "windows"), not(any(target_os = "android", target_os = "ios"))))]
 fn windows_fallback_cover_path(_covers_dir: &Path) -> Option<PathBuf> {
     None
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn create_controls(#[allow(unused_variables)] app: &AppHandle, tts: Arc<TtsController>) -> Option<MediaControls> {
     #[cfg(target_os = "windows")]
     let hwnd = app
@@ -218,6 +218,18 @@ fn current_android_audio_focus_policy_codes() -> (i32, i32, i32) {
         ANDROID_POLICY_TRANSIENT.load(std::sync::atomic::Ordering::Acquire),
         ANDROID_POLICY_OTHER_MEDIA.load(std::sync::atomic::Ordering::Acquire),
     )
+}
+
+#[cfg(target_os = "ios")]
+pub struct MediaKeysBridge;
+
+#[cfg(target_os = "ios")]
+impl MediaKeysBridge {
+    pub fn init(_app: &AppHandle, _tts: Arc<TtsController>, _covers_dir: std::path::PathBuf) -> Self {
+        Self
+    }
+
+    pub fn update_status(&self, _meta: Option<MediaTrackMeta<'_>>, _playing: bool, _paused: bool) {}
 }
 
 #[cfg(target_os = "android")]
