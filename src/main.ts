@@ -73,6 +73,7 @@ import {
   subscribe,
 } from "./state";
 import type {
+  BatchImportResult,
   ActiveModal,
   AppBootstrap,
   BookMeta,
@@ -336,6 +337,7 @@ let openBookSeq = 0;
 let previewHandlersInstalled = false;
 let androidPinchInstalled = false;
 let fileDropHandle: FileDropOverlayHandle | null = null;
+let openFilesWired = false;
 
 async function runTtsAction<T>(
   busyHint: string | null,
@@ -1172,6 +1174,64 @@ async function initApp(): Promise<void> {
       stepPageZoom,
     );
   }
+  const handleImportedBooks = async (
+    result: BatchImportResult,
+    targetFolder: { id: string; name: string } | null,
+  ): Promise<void> => {
+      if (result.imported.length === 0) {
+        if (result.failed.length > 0) {
+          showToast(tr("toast_import_failed", { error: result.failed[0] }));
+        } else if (result.skipped_unsupported > 0) {
+          showToast(tr("drop_toast_unsupported"));
+        }
+        return;
+      }
+
+      const importedIds = new Set(result.imported.map((b) => b.id));
+      state.library = [
+        ...result.imported,
+        ...state.library.filter((b) => !importedIds.has(b.id)),
+      ];
+      renderChrome();
+      refreshLibraryModalIfOpen();
+
+      if (result.truncated) {
+        showToast(tr("drop_toast_truncated", { count: result.imported.length }));
+      } else if (result.skipped_unsupported > 0) {
+        showToast(
+          tr("drop_toast_added_with_skipped", {
+            count: result.imported.length,
+            skipped: result.skipped_unsupported,
+          }),
+        );
+      } else if (result.imported.length === 1) {
+        showToast(
+          targetFolder
+            ? tr("drop_toast_added_one_folder", {
+                title: result.imported[0].title,
+                folder: targetFolder.name,
+              })
+            : tr("drop_toast_added_one", { title: result.imported[0].title }),
+        );
+      } else {
+        showToast(
+          targetFolder
+            ? tr("drop_toast_added_many_folder", {
+                count: result.imported.length,
+                folder: targetFolder.name,
+              })
+            : tr("drop_toast_added_many", { count: result.imported.length }),
+        );
+      }
+
+      if (result.imported.length === 1 && state.activeModal !== "library") {
+        if (state.activeModal !== null) {
+          closeModal();
+        }
+        await openBookById(result.imported[0].id);
+      }
+  };
+
   if (!isAndroidPlatform() && !fileDropHandle) {
     fileDropHandle = await initFileDropOverlay(fileDropHostEl, {
       isEnabled: () =>
@@ -1181,61 +1241,28 @@ async function initApp(): Promise<void> {
       getTargetFolder: getActiveLibraryFolderTarget,
       onBusyChange: setBusyLoading,
       onToast: showToast,
-      onBooksImported: async (result, targetFolder) => {
-        if (result.imported.length === 0) {
-          if (result.failed.length > 0) {
-            showToast(tr("toast_import_failed", { error: result.failed[0] }));
-          } else if (result.skipped_unsupported > 0) {
-            showToast(tr("drop_toast_unsupported"));
-          }
-          return;
-        }
-
-        const importedIds = new Set(result.imported.map((b) => b.id));
-        state.library = [
-          ...result.imported,
-          ...state.library.filter((b) => !importedIds.has(b.id)),
-        ];
-        renderChrome();
-        refreshLibraryModalIfOpen();
-
-        if (result.truncated) {
-          showToast(tr("drop_toast_truncated", { count: result.imported.length }));
-        } else if (result.skipped_unsupported > 0) {
-          showToast(
-            tr("drop_toast_added_with_skipped", {
-              count: result.imported.length,
-              skipped: result.skipped_unsupported,
-            }),
-          );
-        } else if (result.imported.length === 1) {
-          showToast(
-            targetFolder
-              ? tr("drop_toast_added_one_folder", {
-                  title: result.imported[0].title,
-                  folder: targetFolder.name,
-                })
-              : tr("drop_toast_added_one", { title: result.imported[0].title }),
-          );
-        } else {
-          showToast(
-            targetFolder
-              ? tr("drop_toast_added_many_folder", {
-                  count: result.imported.length,
-                  folder: targetFolder.name,
-                })
-              : tr("drop_toast_added_many", { count: result.imported.length }),
-          );
-        }
-
-        if (result.imported.length === 1 && state.activeModal !== "library") {
-          if (state.activeModal !== null) {
-            closeModal();
-          }
-          await openBookById(result.imported[0].id);
-        }
-      },
+      onBooksImported: handleImportedBooks,
     });
+  }
+  if (!isAndroidPlatform() && !openFilesWired) {
+    openFilesWired = true;
+    const importOpenedFiles = async (paths: string[]): Promise<void> => {
+      if (paths.length === 0) return;
+      try {
+        const result = await invoke<BatchImportResult>("import_book_paths", {
+          paths,
+          folderId: null,
+        });
+        await handleImportedBooks(result, null);
+      } catch (err) {
+        showToast(tr("toast_import_failed", { error: String(err) }));
+      }
+    };
+    await listen<string[]>("open-files", (ev) => {
+      void importOpenedFiles(ev.payload);
+    });
+    const pending = await invoke<string[]>("take_pending_open_files");
+    await importOpenedFiles(pending);
   }
   if (!isAndroidPlatform() && typeof ResizeObserver !== "undefined" && !desktopCcResizeObserver) {
     desktopCcResizeObserver = new ResizeObserver(() => {

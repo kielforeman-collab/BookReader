@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.bookreader.app</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>BookReader</name>
+  <summary>Offline neural text-to-speech book reader</summary>
+  <description>
+    <p>
+      BookReader reads PDF, EPUB, DOCX, and TXT books aloud with local
+      neural voices. Everything runs offline: books, models, and voices
+      stay on your machine.
+    </p>
+  </description>
+  <developer id="com.bookreader"><name>BookReader contributors</name></developer>
+  <launchable type="desktop-id">BookReader.desktop</launchable>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Audio</category>
+    <category>Office</category>
+  </categories>
+  <keywords>
+    <keyword>tts</keyword>
+    <keyword>text-to-speech</keyword>
+    <keyword>ebook</keyword>
+    <keyword>audiobook</keyword>
+    <keyword>reader</keyword>
+  </keywords>
+  <url type="homepage">https://github.com/revisionhiep-create/BookReader</url>
+  <provides>
+    <mediatype>application/epub+zip</mediatype>
+    <mediatype>application/pdf</mediatype>
+    <mediatype>application/vnd.openxmlformats-officedocument.wordprocessingml.document</mediatype>
+    <mediatype>text/plain</mediatype>
+  </provides>
+  <content_rating type="oars-1.1"/>
+</component>

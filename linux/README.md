@@ -23,6 +23,12 @@ frontend (`src/`) and Rust backend (`src-tauri/`) as Windows/macOS/Android.
     mount is read-only, so data never lives inside it).
 - `BOOKREADER_CONFIG_DIR` / `BOOKREADER_DATA_DIR` override both locations.
 
+Installing the `.deb`/`.rpm` registers BookReader for EPUB, PDF, DOCX, and
+TXT files (double-click / "Open With") and ships AppStream metadata for
+GNOME Software / KDE Discover. The AppImage carries the same associations;
+use a desktop-integration tool such as AppImageLauncher or Gear Lever to
+register them.
+
 System media keys are exposed over MPRIS/D-Bus (`souvlaki`), "open folder" and
 external links go through `xdg-open`, and audio export holds a logind
 sleep inhibitor via `systemd-inhibit` when available.
