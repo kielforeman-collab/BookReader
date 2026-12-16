@@ -37,7 +37,7 @@ pub fn run() {
     let downloader = Arc::new(DownloadManager::new().expect("Failed to initialize downloader"));
     let media_ctx: Arc<OnceLock<(AppPaths, Arc<Storage>)>> = Arc::new(OnceLock::new());
 
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let paths = AppPaths::init().expect("Failed to initialize BookReader folders");
         let storage = Arc::new(Storage::load(paths.clone()).expect("Failed to initialize storage"));
@@ -76,15 +76,15 @@ pub fn run() {
             let storage = if let Some((_, existing)) = media_ctx_for_setup.get() {
                 Arc::clone(existing)
             } else {
-                #[cfg(target_os = "android")]
+                #[cfg(any(target_os = "android", target_os = "ios"))]
                 let paths = {
                     let app_data_dir = app
                         .path()
                         .app_data_dir()
-                        .map_err(|e| format!("Failed resolving Android app_data_dir: {e}"))?;
-                    AppPaths::init_android(app_data_dir)?
+                        .map_err(|e| format!("Failed resolving mobile app_data_dir: {e}"))?;
+                    AppPaths::init_mobile(app_data_dir)?
                 };
-                #[cfg(not(target_os = "android"))]
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
                 let paths = AppPaths::init()?;
                 let st = Arc::new(Storage::load(paths.clone())?);
                 let _ = media_ctx_for_setup.set((paths, Arc::clone(&st)));
@@ -106,7 +106,7 @@ pub fn run() {
             tts.attach_media_keys(Arc::clone(&media_keys));
             let sleep_timer = SleepTimer::start(handle.clone(), Arc::clone(&storage), Arc::clone(&tts));
 
-            #[cfg(not(target_os = "android"))]
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
             if let Some(main_window) = app.get_webview_window("main") {
                 window_state::init_window_state(main_window, Arc::clone(&storage));
             }
@@ -180,7 +180,7 @@ pub fn run() {
         .expect("Error while building BookReader")
         .run(|app, event| {
             // macOS delivers file-association opens as URL events.
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "ios"))]
             if let tauri::RunEvent::Opened { urls } = event {
                 let paths = urls
                     .iter()
@@ -189,7 +189,7 @@ pub fn run() {
                     .collect();
                 open_files::queue_open_files(app, paths);
             }
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(not(any(target_os = "macos", target_os = "ios")))]
             let _ = (app, event);
         });
 }

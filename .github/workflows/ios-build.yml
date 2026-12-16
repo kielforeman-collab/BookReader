@@ -1,0 +1,65 @@
+name: Build iOS (Simulator, unsigned)
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-sim:
+    name: iOS Simulator (arm64, unsigned)
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-ios-sim
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: ios-aarch64-sim
+
+      - name: Build unsigned iOS Simulator app
+        run: ./ios/build_ios_sim.sh
+
+      - name: Package simulator app
+        run: |
+          APP=$(find src-tauri/gen/apple -name "BookReader.app" -maxdepth 6 | head -1)
+          test -n "$APP"
+          ditto -c -k --keepParent "$APP" BookReader-ios-simulator-arm64.app.zip
+          ls -lh BookReader-ios-simulator-arm64.app.zip
+
+      - name: Upload simulator app artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-simulator-arm64
+          path: BookReader-ios-simulator-arm64.app.zip
+          if-no-files-found: error

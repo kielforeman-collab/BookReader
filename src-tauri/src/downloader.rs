@@ -159,7 +159,7 @@ impl DownloadManager {
             .connect_timeout(std::time::Duration::from_secs(20))
             .read_timeout(std::time::Duration::from_secs(30));
 
-        #[cfg(target_os = "android")]
+        #[ cfg(any(target_os = "android", target_os = "ios"))]
         {
             let roots: Vec<reqwest::Certificate> = webpki_root_certs::TLS_SERVER_ROOT_CERTS
                 .iter()
