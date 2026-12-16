@@ -145,6 +145,7 @@ jobs:
           if grep -qx "BookReader.exe" <<< "$ASSETS" \
             && grep -qx "BookReader-macos-arm64-portable.dmg" <<< "$ASSETS" \
             && grep -qx "BookReader-macos-x64-portable.dmg" <<< "$ASSETS" \
-            && grep -qx "BookReader-android-arm64.apk" <<< "$ASSETS"; then
+            && grep -qx "BookReader-android-arm64.apk" <<< "$ASSETS" \
+            && grep -qx "BookReader-linux-x86_64.AppImage" <<< "$ASSETS"; then
             gh release edit "$TAG" --draft=false --latest
           fi

@@ -1,10 +1,10 @@
 # BookReader
 
-A self-contained cross-platform (**Windows**, **macOS**, & **Android**) text-to-speech reader built with **Rust** and **Tauri v2**, featuring full **7-language UI localization** (**English, Français, Deutsch, Español, Português, Italiano, Nederlands**) and local offline neural TTS powered by **Gradium Phonon 31M** (`gradium/phonon-31m-en`, 37 English voices) and **Kyutai Pocket TTS** (`kyutai/pocket-tts-without-voice-cloning`, 27 voices each across French, German, Spanish, Portuguese, Italian, and Dutch), with optional local **Qwen3-TTS** voice cloning on desktop.
+A self-contained cross-platform (**Windows**, **macOS**, **Linux**, & **Android**) text-to-speech reader built with **Rust** and **Tauri v2**, featuring full **7-language UI localization** (**English, Français, Deutsch, Español, Português, Italiano, Nederlands**) and local offline neural TTS powered by **Gradium Phonon 31M** (`gradium/phonon-31m-en`, 37 English voices) and **Kyutai Pocket TTS** (`kyutai/pocket-tts-without-voice-cloning`, 27 voices each across French, German, Spanish, Portuguese, Italian, and Dutch), with optional local **Qwen3-TTS** voice cloning on desktop.
 
-No Python runtime, account, or cloud TTS API is required — models and voices download locally into a portable `BookReader_Data/` folder right next to `BookReader.exe` (Windows) or `BookReader.app` (macOS), or privately inside Android app storage.
+No Python runtime, account, or cloud TTS API is required — models and voices download locally into a portable `BookReader_Data/` folder right next to `BookReader.exe` (Windows), `BookReader.app` (macOS), or the executable in a portable Linux layout, in `~/.config/Bookreader/BookReader_Data/` for installed Linux packages (`.deb`/`.rpm`) and the AppImage, or privately inside Android app storage.
 
-**[Download Windows (`BookReader.exe`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader.exe)** · **[Download macOS Apple Silicon (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-arm64-portable.dmg)** · **[Download macOS Intel (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-x64-portable.dmg)** · **[Download Android (`.apk`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-android-arm64.apk)** · [View Releases](https://github.com/revisionhiep-create/BookReader/releases/latest) · **[Watch Demo](https://www.youtube.com/watch?v=yoXMPoaXPiQ)**
+**[Download Windows (`BookReader.exe`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader.exe)** · **[Download macOS Apple Silicon (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-arm64-portable.dmg)** · **[Download macOS Intel (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-x64-portable.dmg)** · **[Download Linux AppImage (`.AppImage`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-linux-x86_64.AppImage)** · **[Download Android (`.apk`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-android-arm64.apk)** · [View Releases](https://github.com/revisionhiep-create/BookReader/releases/latest) · **[Watch Demo](https://www.youtube.com/watch?v=yoXMPoaXPiQ)**
 
 ---
 
@@ -22,6 +22,7 @@ Platform-specific configs, build/test scripts, docs, and binaries are separated 
 
 - **`windows/`** — Windows build script (`windows/build.ps1`), Tauri overlay config, standalone `windows/BookReader.exe`, and [Windows Quick Start (`windows/README.md`)](windows/README.md)
 - **`macos/`** — macOS portable `.dmg` packager (`macos/build_portable_dmg.sh`), macOS feature verification suite (`macos/test_macos_features.sh`), Tauri overlay config, and [macOS Quick Start (`macos/README.md`)](macos/README.md)
+- **`linux/`** — Linux build script (`linux/build.sh`), Tauri overlay config, AppImage/`.deb`/`.rpm` bundles for x86_64 and arm64, and [Linux Quick Start (`linux/README.md`)](linux/README.md)
 - **`android/`** — Adaptive Android UI (`android/ui/`), multi-device browser preview lab (`npm run preview:android`), Kotlin `MediaSession` service, emulator launcher (`android/run_in_emulator.ps1`), APK build script, and [Android Guide (`android/README.md`)](android/README.md)
 
 ---
@@ -38,6 +39,13 @@ See [macos/README.md](macos/README.md) for full details.
 - Open the `.dmg` for your Mac (**Apple Silicon `arm64`** or **Intel `x64`**) and drag `BookReader.app` into its own writable folder (e.g., `~/BookReader/`).
 - On first launch (unsigned build), **Right-click** `BookReader.app` → **Open** → **Open** (or run `xattr -cr /path/to/BookReader.app`).
 - Portable `BookReader_Data/` is created beside `BookReader.app` (falling back automatically to `~/Library/Application Support/Bookreader/BookReader_Data/` if launched from `/Applications` or a read-only disk image).
+
+### Linux (`.AppImage`, `.deb`, or `.rpm`)
+See [linux/README.md](linux/README.md) for full details.
+- **AppImage** (any distro, x86_64 or arm64): download `BookReader-linux-x86_64.AppImage` (or `BookReader-linux-arm64.AppImage`), `chmod +x` it, and run it. Needs FUSE (or `--appimage-extract-and-run`).
+- **Debian/Ubuntu**: `sudo apt install ./BookReader_*.deb`
+- **Fedora**: `sudo dnf install ./BookReader-*.rpm`
+- Portable `BookReader_Data/` is created beside the executable in a writable folder; installed packages and the AppImage use `~/.config/Bookreader/BookReader_Data/` instead.
 
 ### Android (`BookReader-android-arm64.apk`)
 See [android/README.md](android/README.md) for full Android details, tablet/foldable support, and preview/emulator tools.
@@ -75,7 +83,7 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
 
 - **Document Support with Inline Images & PDF Reflow Text**: Read **PDF**, **EPUB**, **DOCX** (Word), and **TXT** files while keeping embedded document images intact, or toggle **Reflow Text** on PDFs for clean prose wrapping and typography control.
 - **Library Gallery & List Views, Folders, Covers & Sorting**:
-  - Switch between persistent **Gallery** (cover-first grid with stacked folder previews) and **List** (compact rows with cover thumbnails) modes across Windows, macOS, and Android (tuned with 2–3 column phone grids and horizontal mobile rows).
+  - Switch between persistent **Gallery** (cover-first grid with stacked folder previews) and **List** (compact rows with cover thumbnails) modes across Windows, macOS, Linux, and Android (tuned with 2–3 column phone grids and horizontal mobile rows).
   - Organize books with single-level **Folders** and **All Books** tabs, `Library > Folder` breadcrumbs, folder creation/rename/delete (choosing **Keep Books** or **Delete Books** when deleting non-empty folders), a **Move to Folder** picker (with inline **Create & Move**), desktop drag-and-drop and multi-select batch move/delete, and automatic filing when importing inside a folder.
   - **Desktop Drag-and-Drop Import**: Dragging `PDF`, `EPUB`, `DOCX`, or `TXT` files or folders from Windows File Explorer or macOS Finder over the app dims the window with a folder-with-`+` drop overlay and imports them straight into your library (or directly into the currently open library folder).
   - Automatically caches **EPUB** embedded artwork and **PDF Page 1** thumbnails (including background backfill for older imported books) with clean typographic fallback covers for DOCX/TXT/unillustrated books.
@@ -108,7 +116,7 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
 - **Persistent Window Placement & Multi-Monitor Safeguards**:
   - Remembers your window position, size, and maximized state across launches, and automatically relocates onto active screen real estate if a previously used monitor is disconnected.
 - **Tabbed Settings, In-App Update Checks & Android Audio Interruptions**:
-  - Organized **Settings** (**General**, **Languages**, **Pauses**, **Cleanup**, **Reading**) with live typography previews and an in-app **GitHub Releases** update checker under **Settings → General** across Windows, macOS, and Android.
+  - Organized **Settings** (**General**, **Languages**, **Pauses**, **Cleanup**, **Reading**) with live typography previews and an in-app **GitHub Releases** update checker under **Settings → General** across Windows, macOS, Linux, and Android.
   - On **Android**, **Settings → General → Audio Interruptions** lets you configure how narration reacts to text/notification pings (defaults to briefly lowering volume), calls/alarms/voice prompts (defaults to pausing and auto-resuming), and other media apps like YouTube or Spotify (defaults to pausing and staying paused).
 
 ---
@@ -133,7 +141,7 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
 
 BookReader automatically initializes two folders:
 
-- **Portable Assets** (`BookReader_Data/` next to `BookReader.exe` or `BookReader.app` in release builds, or in the workspace root during dev):
+- **Portable Assets** (`BookReader_Data/` next to `BookReader.exe`, `BookReader.app`, or the executable in a portable Linux layout in release builds, in `~/.config/Bookreader/BookReader_Data/` for installed Linux packages and the AppImage, or in the workspace root during dev):
   - `BookReader_Data/models/phonon-31m-en/` — downloaded Phonon 31M English weights and tokenizer files
   - `BookReader_Data/models/pocket-tts/<language>/` — downloaded Kyutai Pocket TTS weights and tokenizer files (`french`, `german`, `spanish`, `portuguese`, `italian`, `dutch`)
   - `BookReader_Data/models/qwen3-tts-0.6b-base/` — downloaded Qwen3-TTS 0.6B-Base weights and 12Hz speech tokenizer (Fast, ~2.5 GB)
@@ -141,14 +149,14 @@ BookReader automatically initializes two folders:
   - `BookReader_Data/voices/` — downloaded Phonon voice files, `pocket/<lang>/` Pocket speaker embeddings, and `cloned/` custom voice prompts
   - `BookReader_Data/books/` — imported copies of your books and cached assets
   - `BookReader_Data/covers/` — cached EPUB and PDF Page 1 cover thumbnails for Library views and system/lock-screen media controls
-- **User Preferences** (`%APPDATA%\Bookreader\` on Windows, `~/Library/Application Support/Bookreader/` on macOS, private app storage on Android):
+- **User Preferences** (`%APPDATA%\Bookreader\` on Windows, `~/Library/Application Support/Bookreader/` on macOS, `~/.config/Bookreader/` on Linux, private app storage on Android):
   - Saved immediately on every setting change: UI language (`ui_language`), active TTS language (`tts_language`), theme, voice, speed, typography, zoom, caption font size, pause durations, dark PDF page state, PDF reflow state, library view mode & sort order, pronunciation rules, ignore rules, library folders (`folders.json`), reading progress/bookmarks, Android audio interruption preferences, update-check preferences, and saved desktop window geometry (`window_state.json`).
 
 ---
 
 ## Building from Source
 
-See [windows/README.md](windows/README.md) for Windows build instructions, [macos/README.md](macos/README.md) for macOS `.app` & `.dmg` instructions, and [android/README.md](android/README.md) for Android APK build & emulator instructions.
+See [windows/README.md](windows/README.md) for Windows build instructions, [macos/README.md](macos/README.md) for macOS `.app` & `.dmg` instructions, [linux/README.md](linux/README.md) for Linux AppImage/`.deb`/`.rpm` instructions, and [android/README.md](android/README.md) for Android APK build & emulator instructions.
 
 ---
 

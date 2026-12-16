@@ -768,7 +768,7 @@ impl AudioExportSink {
 
 /// Keeps the OS awake while a multi-minute export runs, restoring normal sleep policy on Drop.
 pub struct SleepInhibitor {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     child: Option<std::process::Child>,
 }
 
@@ -789,11 +789,31 @@ impl SleepInhibitor {
             .stderr(std::process::Stdio::null())
             .spawn()
             .ok();
+        // Linux: hold a logind sleep/idle inhibitor for the export's lifetime.
+        // `systemd-inhibit` runs the given command while holding the lock, so
+        // killing the child on Drop releases it. If systemd/logind is absent
+        // (containers, non-systemd distros) the spawn simply fails and the
+        // export proceeds without an inhibitor, matching the macOS fallback.
+        #[cfg(target_os = "linux")]
+        let child = std::process::Command::new("systemd-inhibit")
+            .args([
+                "--what=sleep:idle",
+                "--who=BookReader",
+                "--why=Audio export in progress",
+                "--mode=block",
+                "sleep",
+                "infinity",
+            ])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok();
         #[cfg(target_os = "android")]
         crate::media_keys::set_android_wake_lock(true);
 
         Self {
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
             child,
         }
     }
@@ -806,7 +826,7 @@ impl Drop for SleepInhibitor {
             use windows_sys::Win32::System::Power::{ES_CONTINUOUS, SetThreadExecutionState};
             SetThreadExecutionState(ES_CONTINUOUS);
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
         if let Some(mut child) = self.child.take() {
             let _ = child.kill();
             let _ = child.wait();

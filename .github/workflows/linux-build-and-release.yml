@@ -1,0 +1,151 @@
+name: Build Linux & Release
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build-linux:
+    name: Linux (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            appimage: BookReader-linux-x86_64.AppImage
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            appimage: BookReader-linux-arm64.AppImage
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libasound2-dev libxdo-dev libdbus-1-dev \
+            patchelf file build-essential pkg-config xvfb rpm
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+          key: linux-${{ matrix.arch }}
+
+      - name: Build Linux .deb, AppImage and .rpm
+        run: |
+          chmod +x linux/build.sh
+          ./linux/build.sh deb appimage rpm
+
+      - name: Run built-in self-test
+        env:
+          BOOKREADER_DATA_DIR: ${{ runner.temp }}/bookreader-data
+          BOOKREADER_CONFIG_DIR: ${{ runner.temp }}/bookreader-config
+        run: |
+          mkdir -p "$BOOKREADER_DATA_DIR" "$BOOKREADER_CONFIG_DIR"
+          xvfb-run -a src-tauri/target/release/BookReader --check-portable-init
+          xvfb-run -a src-tauri/target/release/BookReader --self-test
+
+      - name: Stage release artifacts
+        run: |
+          mkdir -p dist-ci
+          APPIMAGE="$(find src-tauri/target/release/bundle/appimage -maxdepth 1 -name '*.AppImage' -print -quit)"
+          DEB="$(find src-tauri/target/release/bundle/deb -maxdepth 1 -name '*.deb' -print -quit)"
+          RPM="$(find src-tauri/target/release/bundle/rpm -maxdepth 1 -name '*.rpm' -print -quit)"
+          test -n "$APPIMAGE"
+          test -n "$DEB"
+          test -n "$RPM"
+          cp "$APPIMAGE" "dist-ci/${{ matrix.appimage }}"
+          cp "$DEB" dist-ci/
+          cp "$RPM" dist-ci/
+          cd dist-ci
+          sha256sum "${{ matrix.appimage }}" *.deb *.rpm > "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+          ls -lh
+          cat "SHA256SUMS-linux-${{ matrix.arch }}.txt"
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist-ci/*
+          if-no-files-found: error
+
+  publish-linux-release:
+    name: Attach Linux builds to Release
+    needs: build-linux
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download Linux x86_64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-x86_64
+          path: release-assets
+
+      - name: Download Linux arm64 artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: linux-arm64
+          path: release-assets
+
+      - name: Upload Linux builds to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          ls -lh release-assets
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$TAG" release-assets/* --draft --title "BookReader ${TAG}" --generate-notes --repo "$GITHUB_REPOSITORY" \
+              || gh release upload "$TAG" release-assets/* --clobber --repo "$GITHUB_REPOSITORY"
+          fi
+
+          ASSETS="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          if grep -qx "BookReader.exe" <<< "$ASSETS" \
+            && grep -qx "BookReader-macos-arm64-portable.dmg" <<< "$ASSETS" \
+            && grep -qx "BookReader-macos-x64-portable.dmg" <<< "$ASSETS" \
+            && grep -qx "BookReader-android-arm64.apk" <<< "$ASSETS" \
+            && grep -qx "BookReader-linux-x86_64.AppImage" <<< "$ASSETS"; then
+            gh release edit "$TAG" --draft=false --latest --repo "$GITHUB_REPOSITORY"
+          fi

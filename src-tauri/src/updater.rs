@@ -79,6 +79,8 @@ pub fn expected_asset_name(platform: &str, arch: &str) -> &'static str {
         ("macos", _) => "BookReader-macos-x64-portable.dmg",
         ("android", "x86_64") => "BookReader-android-x86_64.apk",
         ("android", _) => "BookReader-android-arm64.apk",
+        ("linux", "aarch64") => "BookReader-linux-arm64.AppImage",
+        ("linux", _) => "BookReader-linux-x86_64.AppImage",
         _ => "",
     }
 }
@@ -267,7 +269,14 @@ mod tests {
             expected_asset_name("android", "x86_64"),
             "BookReader-android-x86_64.apk"
         );
-        assert_eq!(expected_asset_name("linux", "x86_64"), "");
+        assert_eq!(
+            expected_asset_name("linux", "x86_64"),
+            "BookReader-linux-x86_64.AppImage"
+        );
+        assert_eq!(
+            expected_asset_name("linux", "aarch64"),
+            "BookReader-linux-arm64.AppImage"
+        );
     }
 
     #[test]
