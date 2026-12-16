@@ -6,6 +6,7 @@ mod downloader;
 mod exporter;
 mod media_keys;
 mod models;
+mod open_files;
 mod paths;
 pub mod self_test;
 mod sleep_timer;
@@ -46,7 +47,15 @@ pub fn run() {
     let media_ctx_for_protocol = Arc::clone(&media_ctx);
     let media_ctx_for_setup = Arc::clone(&media_ctx);
 
+    let pending_open_files = open_files::PendingOpenFiles::default();
+    if let Ok(mut queue) = pending_open_files.0.lock() {
+        queue.extend(open_files::book_paths_from_args(
+            &std::env::args().collect::<Vec<_>>(),
+        ));
+    }
+
     tauri::Builder::default()
+        .manage(pending_open_files)
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("bookmedia", move |_ctx, request, responder| {
             let media_ctx = Arc::clone(&media_ctx_for_protocol);
@@ -165,7 +174,22 @@ pub fn run() {
             commands::open_folder_in_explorer,
             commands::check_for_updates,
             commands::open_external_url,
+            open_files::take_pending_open_files,
         ])
-        .run(tauri::generate_context!())
-        .expect("Error while running BookReader");
+        .build(tauri::generate_context!())
+        .expect("Error while building BookReader")
+        .run(|app, event| {
+            // macOS delivers file-association opens as URL events.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = event {
+                let paths = urls
+                    .iter()
+                    .filter_map(|u| u.to_file_path().ok())
+                    .map(|p| p.to_string_lossy().into_owned())
+                    .collect();
+                open_files::queue_open_files(app, paths);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }
