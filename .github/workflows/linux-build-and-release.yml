@@ -1,15 +1,12 @@
 name: Build Linux & Release
 
+# Groundbox minutes are for final releases only: no push-to-main
+# runs. Tag builds and manual dispatch only. (The GitHub-hosted
+# Android/macOS/iOS workflows are unchanged.)
 on:
   push:
-    branches:
-      - main
     tags:
       - "v*"
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
   workflow_dispatch:
 
 permissions:
