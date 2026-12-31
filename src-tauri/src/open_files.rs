@@ -9,7 +9,7 @@
 use crate::models::BookFormat;
 use std::path::Path;
 use std::sync::Mutex;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 use tauri::{AppHandle, Emitter, Manager};
 
 #[derive(Default)]
@@ -32,7 +32,7 @@ pub fn book_paths_from_args(args: &[String]) -> Vec<String> {
         .collect()
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "ios"))]
 /// Queue OS-opened files and notify the frontend if it is already up.
 pub fn queue_open_files(app: &AppHandle, paths: Vec<String>) {
     let paths: Vec<String> = paths

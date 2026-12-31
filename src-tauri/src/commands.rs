@@ -73,7 +73,7 @@ fn voice_matches_language(voice_id: &str, lang: AppLanguage) -> bool {
 
 fn build_bootstrap(storage: &Storage, tts: &TtsController) -> AppBootstrap {
     let paths = storage.paths();
-    let voice_cloning_enabled = cfg!(feature = "voice-cloning") && !cfg!(target_os = "android");
+    let voice_cloning_enabled = cfg!(feature = "voice-cloning") && !cfg!(any(target_os = "android", target_os = "ios"));
     let cloned = if voice_cloning_enabled {
         storage.cloned_voices()
     } else {
@@ -1470,12 +1470,12 @@ pub fn set_sleep_timer(
 
 #[tauri::command]
 pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
-    #[cfg(target_os = "android")]
+    #[cfg(any(target_os = "android", target_os = "ios"))]
     {
         let _ = path;
-        return Err("Folder explorer is not available on Android".to_string());
+        return Err("Folder explorer is not available on mobile".to_string());
     }
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
         let p = PathBuf::from(&path);
         if !p.exists() {
@@ -1529,6 +1529,8 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
 fn current_platform() -> &'static str {
     if cfg!(target_os = "android") {
         "android"
+    } else if cfg!(target_os = "ios") {
+        "ios"
     } else if cfg!(target_os = "macos") {
         "macos"
     } else if cfg!(target_os = "windows") {
@@ -1556,6 +1558,11 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     {
         crate::media_keys::open_android_external_url(&clean_url)
     }
+    #[cfg(target_os = "ios")]
+    {
+        let _ = &clean_url;
+        Err("Opening external URLs is not wired up on iOS yet".to_string())
+    }
     #[cfg(target_os = "windows")]
     {
         std::process::Command::new("rundll32")
@@ -1572,7 +1579,7 @@ pub fn open_external_url(url: String) -> Result<(), String> {
             .map_err(|e| format!("Failed opening browser: {e}"))?;
         Ok(())
     }
-    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(target_os = "android")))]
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos"), not(any(target_os = "android", target_os = "ios"))))]
     {
         std::process::Command::new("xdg-open")
             .arg(&clean_url)

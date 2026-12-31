@@ -74,9 +74,9 @@ impl AppPaths {
         Self::from_roots(appdata_dir, data_dir)
     }
 
-    /// Initializes Android directories inside Tauri's private `app_data_dir`.
+    /// Initializes mobile (Android/iOS) directories inside Tauri's private `app_data_dir`.
     #[allow(dead_code)]
-    pub fn init_android(app_data_dir: PathBuf) -> Result<Self, String> {
+    pub fn init_mobile(app_data_dir: PathBuf) -> Result<Self, String> {
         Self::from_roots(app_data_dir.join("config"), app_data_dir.join("BookReader_Data"))
     }
 

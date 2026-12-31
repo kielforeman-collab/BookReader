@@ -79,6 +79,7 @@ pub fn expected_asset_name(platform: &str, arch: &str) -> &'static str {
         ("macos", _) => "BookReader-macos-x64-portable.dmg",
         ("android", "x86_64") => "BookReader-android-x86_64.apk",
         ("android", _) => "BookReader-android-arm64.apk",
+        ("ios", _) => "",
         ("linux", "aarch64") => "BookReader-linux-arm64.AppImage",
         ("linux", _) => "BookReader-linux-x86_64.AppImage",
         _ => "",

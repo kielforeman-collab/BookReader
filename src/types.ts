@@ -254,7 +254,7 @@ export interface AppBootstrap {
   appdata_dir: string;
   data_dir: string;
   media_base_url: string;
-  platform: "windows" | "macos" | "linux" | "android";
+  platform: "windows" | "macos" | "linux" | "android" | "ios";
   arch?: string;
   app_version?: string;
   voice_cloning_enabled?: boolean;

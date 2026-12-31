@@ -46,15 +46,17 @@ uuid = { version = "1", features = ["v4"] }
 tracing = "0.1"
 tracing-subscriber = "0.3"
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 qwen_tts = { version = "0.1.1", features = ["audio-loading"] }
 candle-core = "0.9"
 souvlaki = "0.9"
 reqwest = { version = "0.13", default-features = false, features = ["native-tls"] }
 
-[target.'cfg(target_os = "android")'.dependencies]
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 webpki-root-certs = "1"
+
+[target.'cfg(target_os = "android")'.dependencies]
 jni = "0.21"
 
 [target.'cfg(windows)'.dependencies]

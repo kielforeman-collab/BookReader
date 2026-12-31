@@ -161,7 +161,10 @@ export function isPreviewAndroidMode(): boolean {
 }
 
 export function isAndroidPlatform(): boolean {
-  return state.bootstrap?.platform === "android" || isPreviewAndroidMode();
+  // Mobile touch UI: Android and iOS share the non-desktop behaviours
+  // gated on this check (tap-to-open, no drag handles, no folder explorer).
+  const platform = state.bootstrap?.platform;
+  return platform === "android" || platform === "ios" || isPreviewAndroidMode();
 }
 
 export function isVoiceCloningEnabled(): boolean {

@@ -342,7 +342,7 @@ impl AppLanguage {
     }
 
     #[cfg_attr(
-        any(not(feature = "voice-cloning"), target_os = "android"),
+        any(not(feature = "voice-cloning"), target_os = "android", target_os = "ios"),
         allow(dead_code)
     )]
     pub fn qwen_language(self) -> &'static str {
